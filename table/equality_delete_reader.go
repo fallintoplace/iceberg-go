@@ -1093,6 +1093,25 @@ func bufString(buf *bytes.Buffer) string {
 	return unsafe.String(unsafe.SliceData(b), len(b))
 }
 
+// Java Float.floatToIntBits and Double.doubleToLongBits canonicalize all
+// NaN payloads. Equality-delete keys must do the same: distinct NaN bit
+// patterns compare equal, so they must produce identical encoded keys.
+func equalityFloat32Bits(value float32) uint32 {
+	if math.IsNaN(float64(value)) {
+		return 0x7fc00000
+	}
+
+	return math.Float32bits(value)
+}
+
+func equalityFloat64Bits(value float64) uint64 {
+	if math.IsNaN(value) {
+		return 0x7ff8000000000000
+	}
+
+	return math.Float64bits(value)
+}
+
 // encodeArrowValue writes a single Arrow value to the buffer for key
 // encoding. Values are type-tagged and length-prefixed for variable-length
 // types to avoid hash collisions.
@@ -1115,9 +1134,9 @@ func encodeArrowValue(buf *bytes.Buffer, arr arrow.Array, idx int) {
 	case *array.Int64:
 		bufPutUint64(buf, uint64(a.Value(idx)))
 	case *array.Float32:
-		bufPutUint32(buf, math.Float32bits(a.Value(idx)))
+		bufPutUint32(buf, equalityFloat32Bits(a.Value(idx)))
 	case *array.Float64:
-		bufPutUint64(buf, math.Float64bits(a.Value(idx)))
+		bufPutUint64(buf, equalityFloat64Bits(a.Value(idx)))
 	case *array.String:
 		s := a.Value(idx)
 		bufPutUint32(buf, uint32(len(s)))
@@ -1225,14 +1244,14 @@ func makeColEncoder(arr arrow.Array) colEncoder {
 
 		return withNullGuard(a, func(buf *bytes.Buffer, row int) {
 			buf.WriteByte(1)
-			bufPutUint32(buf, math.Float32bits(vals[row]))
+			bufPutUint32(buf, equalityFloat32Bits(vals[row]))
 		})
 	case *array.Float64:
 		vals := a.Float64Values()
 
 		return withNullGuard(a, func(buf *bytes.Buffer, row int) {
 			buf.WriteByte(1)
-			bufPutUint64(buf, math.Float64bits(vals[row]))
+			bufPutUint64(buf, equalityFloat64Bits(vals[row]))
 		})
 	case *array.Date32:
 		vals := a.Date32Values()
