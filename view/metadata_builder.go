@@ -146,6 +146,10 @@ func (b *MetadataBuilder) AddVersion(newVersion *Version) *MetadataBuilder {
 }
 
 func (b *MetadataBuilder) addVersion(newVersion *Version) (int64, error) {
+	if newVersion == nil {
+		return 0, fmt.Errorf("%w: cannot add nil view version", ErrInvalidViewMetadata)
+	}
+
 	newVersionID := b.reuseOrCreateNewVersionID(newVersion)
 	version := newVersion.Clone()
 	if newVersionID != version.VersionID {
@@ -222,6 +226,10 @@ func (b *MetadataBuilder) AddSchema(schema *iceberg.Schema) *MetadataBuilder {
 }
 
 func (b *MetadataBuilder) addSchema(schema *iceberg.Schema) (int, error) {
+	if schema == nil {
+		return 0, fmt.Errorf("%w: cannot add nil view schema", ErrInvalidViewMetadata)
+	}
+
 	newSchemaID := b.reuseOrCreateNewSchemaID(schema)
 
 	if _, ok := b.schemasById[newSchemaID]; ok {
