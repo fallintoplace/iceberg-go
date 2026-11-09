@@ -1007,12 +1007,16 @@ func partitionsMatch(a, b map[int]any) bool {
 func buildDVIndex(dvEntries []iceberg.ManifestEntry) (map[string]iceberg.ManifestEntry, error) {
 	dvIndex := make(map[string]iceberg.ManifestEntry, len(dvEntries))
 	for _, del := range dvEntries {
-		if ref := iceberginternal.BorrowedDataFileReferencedDataFile(del.DataFile()); ref != nil {
-			if _, exists := dvIndex[*ref]; exists {
-				return nil, fmt.Errorf("can't index multiple deletion vectors for %s", *ref)
-			}
-			dvIndex[*ref] = del
+		ref := iceberginternal.BorrowedDataFileReferencedDataFile(del.DataFile())
+		if ref == nil || *ref == "" {
+			return nil, fmt.Errorf("%w: deletion vector %q is missing required referenced_data_file",
+				ErrInvalidMetadata, del.DataFile().FilePath())
 		}
+		if _, exists := dvIndex[*ref]; exists {
+			return nil, fmt.Errorf("%w: can't index multiple deletion vectors for %s",
+				ErrInvalidMetadata, *ref)
+		}
+		dvIndex[*ref] = del
 	}
 
 	return dvIndex, nil
@@ -1032,16 +1036,32 @@ func buildDVIndex(dvEntries []iceberg.ManifestEntry) (map[string]iceberg.Manifes
 // would never satisfy dataSeq <= -1 and would silently drop the DV,
 // resurfacing deleted rows; an unset data sequence likewise satisfies
 // -1 <= dvSeq for any known DV sequence.
-func matchDVToData(dataEntry iceberg.ManifestEntry, dvIndex map[string]iceberg.ManifestEntry) []iceberg.DataFile {
-	dvEntry, ok := dvIndex[dataEntry.DataFile().FilePath()]
+func matchDVToData(dataEntry iceberg.ManifestEntry, dvIndex map[string]iceberg.ManifestEntry) ([]iceberg.DataFile, error) {
+	dataFile := dataEntry.DataFile()
+	dvEntry, ok := dvIndex[dataFile.FilePath()]
 	if !ok {
-		return nil
-	}
-	if dvSeq := dvEntry.DataSequenceNumber(); dvSeq < 0 || dataEntry.DataSequenceNumber() <= dvSeq {
-		return []iceberg.DataFile{dvEntry.DataFile()}
+		return nil, nil
 	}
 
-	return nil
+	dvFile := dvEntry.DataFile()
+	dvSeq, dataSeq := dvEntry.DataSequenceNumber(), dataEntry.DataSequenceNumber()
+	// A DV for a matched path must be valid. Silently ignoring one could
+	// expose rows that should remain deleted.
+	if dvSeq >= 0 && dataSeq >= 0 && dvSeq < dataSeq {
+		return nil, fmt.Errorf("%w: deletion vector %q sequence number %d is older than data file %q sequence number %d",
+			ErrInvalidMetadata, dvFile.FilePath(), dvSeq, dataFile.FilePath(), dataSeq)
+	}
+
+	if dvFile.SpecID() != dataFile.SpecID() {
+		return nil, fmt.Errorf("%w: deletion vector %q partition spec ID %d differs from data file %q spec ID %d",
+			ErrInvalidMetadata, dvFile.FilePath(), dvFile.SpecID(), dataFile.FilePath(), dataFile.SpecID())
+	}
+	if !partitionsMatch(dvFile.Partition(), dataFile.Partition()) {
+		return nil, fmt.Errorf("%w: deletion vector %q partition values differ from data file %q",
+			ErrInvalidMetadata, dvFile.FilePath(), dataFile.FilePath())
+	}
+
+	return []iceberg.DataFile{dvFile}, nil
 }
 
 // fetchPartitionSpecFilteredManifests retrieves the table's current snapshot,
@@ -1607,10 +1627,12 @@ func fileScanTaskForDataEntry(
 	// would be wasteful I/O, and on a buggy writer whose DV omits prior
 	// positions, applying both would over-delete. Mirrors Java's
 	// DeleteFileIndex.forDataFile.
-	dvFiles := matchDVToData(entry, dvIndex)
+	dvFiles, err := matchDVToData(entry, dvIndex)
+	if err != nil {
+		return FileScanTask{}, err
+	}
 	var deleteFiles []iceberg.DataFile
 	if len(dvFiles) == 0 {
-		var err error
 		deleteFiles, err = posDeleteIndex.forDataFile(entry)
 		if err != nil {
 			return FileScanTask{}, err

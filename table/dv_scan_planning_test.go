@@ -277,14 +277,16 @@ func TestDVMatchingToDataFiles(t *testing.T) {
 	// Match DVs against data-001 — should only get dv-001
 	dataEntry1 := iceberg.NewManifestEntry(iceberg.EntryStatusADDED, &snapshotID, &seqNum, nil,
 		&mockDataFile{path: dataFilePath, contentType: iceberg.EntryContentData})
-	matched := matchDVToData(dataEntry1, dvIndex)
+	matched, err := matchDVToData(dataEntry1, dvIndex)
+	assert.NoError(t, err)
 	assert.Len(t, matched, 1)
 	assert.Equal(t, dvForData1.path, matched[0].FilePath())
 
 	// Match DVs against data-002 — should only get dv-002
 	dataEntry2 := iceberg.NewManifestEntry(iceberg.EntryStatusADDED, &snapshotID, &seqNum, nil,
 		&mockDataFile{path: otherDataFilePath, contentType: iceberg.EntryContentData})
-	matched2 := matchDVToData(dataEntry2, dvIndex)
+	matched2, err := matchDVToData(dataEntry2, dvIndex)
+	assert.NoError(t, err)
 	assert.Len(t, matched2, 1)
 	assert.Equal(t, dvForData2.path, matched2[0].FilePath())
 }
@@ -312,7 +314,8 @@ func TestDVMatchingNoMatch(t *testing.T) {
 
 	dataEntry := iceberg.NewManifestEntry(iceberg.EntryStatusADDED, &snapshotID, &seqNum, nil,
 		&mockDataFile{path: "s3://bucket/data/data-001.parquet", contentType: iceberg.EntryContentData})
-	matched := matchDVToData(dataEntry, dvIndex)
+	matched, err := matchDVToData(dataEntry, dvIndex)
+	assert.NoError(t, err)
 	assert.Empty(t, matched)
 }
 
@@ -352,6 +355,117 @@ func TestBuildDVIndex_RejectsMultipleDVsPerDataFile(t *testing.T) {
 	assert.Contains(t, err.Error(), dataFilePath)
 }
 
+func TestBuildDVIndex_RejectsMissingReferencedDataFile(t *testing.T) {
+	snapshotID, seqNum := int64(1), int64(2)
+	for _, tt := range []struct {
+		name string
+		ref  *string
+	}{
+		{name: "nil reference"},
+		{name: "empty reference", ref: new("")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dv := &dvMockDataFile{
+				mockDataFile: mockDataFile{
+					path:        "s3://bucket/data/dv.puffin",
+					format:      iceberg.PuffinFile,
+					contentType: iceberg.EntryContentPosDeletes,
+				},
+				referencedDataFile: tt.ref,
+				contentOffset:      new(int64(0)),
+				contentSizeInBytes: new(int64(128)),
+			}
+			entry := iceberg.NewManifestEntry(iceberg.EntryStatusADDED,
+				&snapshotID, &seqNum, nil, dv)
+			index, err := buildDVIndex([]iceberg.ManifestEntry{entry})
+			assert.ErrorIs(t, err, ErrInvalidMetadata)
+			assert.ErrorContains(t, err, "referenced_data_file")
+			assert.Nil(t, index)
+		})
+	}
+}
+
+func TestMatchDVToData_ValidatesPartitionMetadata(t *testing.T) {
+	const path = "s3://bucket/data/data.parquet"
+	snapshotID, dataSeq, dvSeq := int64(1), int64(2), int64(3)
+	tests := []struct {
+		name          string
+		dataSpec      int32
+		dvSpec        int32
+		dataPartition map[int]any
+		dvPartition   map[int]any
+		wantError     string
+	}{
+		{
+			name:          "different spec",
+			dataSpec:      1,
+			dvSpec:        2,
+			dataPartition: map[int]any{1000: int32(4)},
+			dvPartition:   map[int]any{1000: int32(4)},
+			wantError:     "partition spec ID",
+		},
+		{
+			name:          "different values",
+			dataSpec:      1,
+			dvSpec:        1,
+			dataPartition: map[int]any{1000: int32(4)},
+			dvPartition:   map[int]any{1000: int32(5)},
+			wantError:     "partition values",
+		},
+		{
+			name:      "different unpartitioned spec",
+			dataSpec:  1,
+			dvSpec:    2,
+			wantError: "partition spec ID",
+		},
+		{
+			name:          "matching spec and values",
+			dataSpec:      1,
+			dvSpec:        1,
+			dataPartition: map[int]any{1000: int32(4)},
+			dvPartition:   map[int]any{1000: int32(4)},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dv := &dvMockDataFile{
+				mockDataFile: mockDataFile{
+					path:        "s3://bucket/data/dv.puffin",
+					format:      iceberg.PuffinFile,
+					contentType: iceberg.EntryContentPosDeletes,
+					specid:      tt.dvSpec,
+					partition:   tt.dvPartition,
+				},
+				referencedDataFile: new(path),
+				contentOffset:      new(int64(0)),
+				contentSizeInBytes: new(int64(128)),
+			}
+			data := &mockDataFile{
+				path:        path,
+				contentType: iceberg.EntryContentData,
+				specid:      tt.dataSpec,
+				partition:   tt.dataPartition,
+			}
+			dvEntry := iceberg.NewManifestEntry(iceberg.EntryStatusADDED,
+				&snapshotID, &dvSeq, nil, dv)
+			dataEntry := iceberg.NewManifestEntry(iceberg.EntryStatusADDED,
+				&snapshotID, &dataSeq, nil, data)
+			index, err := buildDVIndex([]iceberg.ManifestEntry{dvEntry})
+			assert.NoError(t, err)
+
+			matched, err := matchDVToData(dataEntry, index)
+			if tt.wantError != "" {
+				assert.ErrorIs(t, err, ErrInvalidMetadata)
+				assert.ErrorContains(t, err, tt.wantError)
+				assert.Empty(t, matched)
+			} else {
+				assert.NoError(t, err)
+				assert.Len(t, matched, 1)
+			}
+		})
+	}
+}
+
 func TestMatchDVToData_SequenceNumberGuard(t *testing.T) {
 	dataFilePath := "s3://bucket/data/data-001.parquet"
 	snapshotID := int64(1)
@@ -381,7 +495,7 @@ func TestMatchDVToData_SequenceNumberGuard(t *testing.T) {
 	}{
 		{"data seq < DV seq — DV applies", 3, true},
 		{"data seq == DV seq — DV applies", 5, true},
-		{"data seq > DV seq — DV skipped", 7, false},
+		{"data seq > DV seq — DV rejected", 7, false},
 	}
 
 	for _, tt := range tests {
@@ -389,11 +503,13 @@ func TestMatchDVToData_SequenceNumberGuard(t *testing.T) {
 			seqNum := tt.dataSeqNum
 			dataEntry := iceberg.NewManifestEntry(iceberg.EntryStatusADDED, &snapshotID, &seqNum, nil,
 				&mockDataFile{path: dataFilePath, contentType: iceberg.EntryContentData})
-			matched := matchDVToData(dataEntry, dvIndex)
+			matched, err := matchDVToData(dataEntry, dvIndex)
 			if tt.expectDV {
+				assert.NoError(t, err)
 				assert.Len(t, matched, 1)
 				assert.Equal(t, dvFile.path, matched[0].FilePath())
 			} else {
+				assert.ErrorIs(t, err, ErrInvalidMetadata)
 				assert.Empty(t, matched)
 			}
 		})
@@ -419,7 +535,7 @@ func TestMatchDVToData_NilDVSequenceNumber(t *testing.T) {
 	}{
 		{"unset DV seq, real data seq — applies (regression)", nil, new(int64(7)), true},
 		{"unset DV seq and unset data seq — applies", nil, nil, true},
-		{"known DV seq 0, newer data — skipped (guard stays tight)", new(int64(0)), new(int64(5)), false},
+		{"known DV seq 0, newer data — rejected (guard stays tight)", new(int64(0)), new(int64(5)), false},
 		{"known DV seq 0, same data seq 0 — applies", new(int64(0)), new(int64(0)), true},
 	}
 
@@ -443,11 +559,13 @@ func TestMatchDVToData_NilDVSequenceNumber(t *testing.T) {
 			dataEntry := iceberg.NewManifestEntry(iceberg.EntryStatusADDED, &snapshotID, tt.dataSeq, nil,
 				&mockDataFile{path: dataFilePath, contentType: iceberg.EntryContentData})
 
-			matched := matchDVToData(dataEntry, dvIndex)
+			matched, err := matchDVToData(dataEntry, dvIndex)
 			if tt.expectDV {
+				assert.NoError(t, err)
 				assert.Len(t, matched, 1)
 				assert.Equal(t, dvFile.path, matched[0].FilePath())
 			} else {
+				assert.ErrorIs(t, err, ErrInvalidMetadata)
 				assert.Empty(t, matched)
 			}
 		})
