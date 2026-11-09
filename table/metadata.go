@@ -879,9 +879,17 @@ func (b *MetadataBuilder) AddPartitionSpec(spec *iceberg.PartitionSpec, initial 
 
 	spec = nil
 	if _, err := b.GetSpecByID(newSpecID); err == nil {
-		if b.lastAddedPartitionID == nil || *b.lastAddedPartitionID != newSpecID {
-			b.updates = append(b.updates, NewAddPartitionSpecUpdate(&freshSpec, initial))
+		// Reusing an existing spec is not an add-partition-spec update.
+		// Keep the last-added sentinel only if this spec was actually
+		// added by an earlier update in the current builder.
+		if b.lastAddedPartitionID != nil && slices.ContainsFunc(b.updates, func(u Update) bool {
+			added, ok := u.(*addPartitionSpecUpdate)
+
+			return ok && added.Spec != nil && added.Spec.ID() == newSpecID
+		}) {
 			b.lastAddedPartitionID = &newSpecID
+		} else {
+			b.lastAddedPartitionID = nil
 		}
 
 		return nil
