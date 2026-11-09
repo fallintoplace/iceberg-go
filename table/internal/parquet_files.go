@@ -1814,6 +1814,13 @@ func resolveParquetStatsColumns(meta *metadata.FileMetaData, statsCols map[int]S
 	return columns
 }
 
+// parquetChunkHasUnboundedValues reports when a row group can contain
+// non-null values but does not provide min/max bounds for those values.
+// An all-null group can safely be ignored when aggregating file bounds.
+func parquetChunkHasUnboundedValues(hasMinMax, hasNullCount bool, nullCount, numValues int64) bool {
+	return !hasMinMax && (!hasNullCount || nullCount != numValues)
+}
+
 func (p parquetFormat) DataFileStatsFromMeta(meta Metadata, statsCols map[int]StatisticsCollector, colMapping map[string]int, variantFieldIDs map[int]struct{}, arrowSchema *arrow.Schema) *DataFileStatistics {
 	pqmeta := meta.(*metadata.FileMetaData)
 	columns := resolveParquetStatsColumns(pqmeta, statsCols, colMapping, variantFieldIDs)
@@ -1826,6 +1833,7 @@ func (p parquetFormat) DataFileStatsFromMeta(meta Metadata, statsCols map[int]St
 		invalidateCol   = make(map[int]struct{})
 		colAggs         = make(map[int]StatsAgg)
 	)
+	missingBounds := make(map[int]struct{})
 
 	for rg := range pqmeta.NumRowGroups() {
 		// reference: https://github.com/apache/iceberg-python/blob/main/pyiceberg/io/pyarrow.py#L2285
@@ -1891,7 +1899,25 @@ func (p parquetFormat) DataFileStatsFromMeta(meta Metadata, statsCols map[int]St
 				nullValueCounts[fieldID] += stats.NullCount()
 			}
 
-			if statsCol.Mode.Typ == MetricModeCounts || !stats.HasMinMax() {
+			if statsCol.Mode.Typ == MetricModeCounts {
+				continue
+			}
+			if !stats.HasMinMax() {
+				// Missing min/max on a non-null chunk makes any bounds from
+				// other row groups incomplete. Keep counts, but omit the
+				// file-level bounds so readers cannot prune live rows.
+				var nullCount int64
+				if stats.HasNullCount() {
+					nullCount = stats.NullCount()
+				}
+				if parquetChunkHasUnboundedValues(false, stats.HasNullCount(), nullCount, colChunk.NumValues()) {
+					missingBounds[fieldID] = struct{}{}
+					delete(colAggs, fieldID)
+				}
+
+				continue
+			}
+			if _, incomplete := missingBounds[fieldID]; incomplete {
 				continue
 			}
 
@@ -1934,9 +1960,10 @@ func (p parquetFormat) DataFileStatsFromMeta(meta Metadata, statsCols map[int]St
 		return ok
 	})
 	maps.DeleteFunc(colAggs, func(fieldID int, _ StatsAgg) bool {
-		_, ok := invalidateCol[fieldID]
+		_, invalid := invalidateCol[fieldID]
+		_, missing := missingBounds[fieldID]
 
-		return ok
+		return invalid || missing
 	})
 
 	vlo, vup := p.collectVariantBoundsWithColumns(pqmeta, arrowSchema, colMapping, statsCols, columns)
