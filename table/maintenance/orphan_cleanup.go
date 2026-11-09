@@ -249,6 +249,10 @@ type OrphanCleanupPlan struct {
 	orphanFiles         []OrphanFile
 	totalSizeBytes      int64
 	cutoff              time.Time
+	// Bind a destructive plan to the exact table metadata used to identify
+	// orphan files, so it cannot be applied to another table or after a commit.
+	tableUUID        string
+	metadataLocation string
 }
 
 // Files returns a copy of the files in the cleanup plan.
@@ -426,6 +430,8 @@ func planOrphanFiles(ctx context.Context, tbl *table.Table, cfg *orphanCleanupCo
 		return OrphanCleanupPlan{}, err
 	}
 	plan.cutoff = cutoff
+	plan.tableUUID = tbl.Metadata().TableUUID().String()
+	plan.metadataLocation = tbl.MetadataLocation()
 
 	return plan, nil
 }
@@ -469,6 +475,19 @@ func findOrphanFiles(
 }
 
 func executeOrphanCleanup(ctx context.Context, tbl *table.Table, plan OrphanCleanupPlan, cfg *orphanCleanupConfig) (OrphanCleanupResult, error) {
+	// A previously unreferenced file may become live after this plan was
+	// created. Fail closed if the table identity or catalog metadata pointer
+	// changed instead of deleting files selected from stale metadata.
+	if len(plan.orphanFileLocations) > 0 {
+		if plan.tableUUID != tbl.Metadata().TableUUID().String() || plan.metadataLocation != tbl.MetadataLocation() {
+			return OrphanCleanupResult{}, fmt.Errorf("%w: orphan cleanup plan does not match current table metadata",
+				iceberg.ErrInvalidArgument)
+		}
+		if err := tbl.ValidateMetadataLocationCurrent(ctx, plan.metadataLocation); err != nil {
+			return OrphanCleanupResult{}, fmt.Errorf("cannot execute orphan cleanup from stale table metadata: %w", err)
+		}
+	}
+
 	fs, err := tbl.FS(ctx)
 	if err != nil {
 		return OrphanCleanupResult{}, fmt.Errorf("failed to get filesystem: %w", err)
