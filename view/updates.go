@@ -18,6 +18,7 @@
 package view
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -80,6 +81,20 @@ func updateForAction(action string) (Update, error) {
 	return upd, nil
 }
 
+// View update actions require their payloads even when the zero value of the
+// decoded Go field would otherwise look valid. In particular, absent schema
+// and version payloads would lead to nil dereferences when applied.
+var requiredViewUpdateFields = map[string]string{
+	UpdateAssignUUID:            "uuid",
+	UpdateUpgradeFormatVersion:  "format-version",
+	UpdateAddSchema:             "schema",
+	UpdateSetLocation:           "location",
+	UpdateSetProperties:         "updates",
+	UpdateRemoveProperties:      "removals",
+	UpdateAddViewVersion:        "view-version",
+	UpdateSetCurrentViewVersion: "view-version-id",
+}
+
 func (u *Updates) UnmarshalJSON(data []byte) error {
 	var rawUpdates []json.RawMessage
 	if err := json.Unmarshal(data, &rawUpdates); err != nil {
@@ -91,9 +106,23 @@ func (u *Updates) UnmarshalJSON(data []byte) error {
 		updates = make(Updates, 0, len(rawUpdates))
 	}
 	for _, raw := range rawUpdates {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return err
+		}
+		if action, ok := fields["action"]; !ok || bytes.Equal(bytes.TrimSpace(action), []byte("null")) {
+			return fmt.Errorf("view update requires field %q", "action")
+		}
+
 		var base baseUpdate
 		if err := json.Unmarshal(raw, &base); err != nil {
 			return err
+		}
+		if field, ok := requiredViewUpdateFields[base.ActionName]; ok {
+			value, exists := fields[field]
+			if !exists || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				return fmt.Errorf("view update %q requires field %q", base.ActionName, field)
+			}
 		}
 
 		update, err := updateForAction(base.ActionName)
