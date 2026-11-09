@@ -1837,11 +1837,11 @@ func (p parquetFormat) DataFileStatsFromMeta(meta Metadata, statsCols map[int]St
 		valueCounts     = make(map[int]int64)
 		splitOffsets    = make([]int64, 0)
 		nullValueCounts = make(map[int]int64)
-		missingNullCounts = make(map[int]struct{})
 		nanValueCounts  = make(map[int]int64)
 		invalidateCol   = make(map[int]struct{})
 		colAggs         = make(map[int]StatsAgg)
 	)
+	missingNullCounts := make(map[int]struct{})
 
 	for rg := range pqmeta.NumRowGroups() {
 		// reference: https://github.com/apache/iceberg-python/blob/main/pyiceberg/io/pyarrow.py#L2285
