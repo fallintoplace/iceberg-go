@@ -2422,7 +2422,7 @@ func (w wrapPqArrowReader) GetRecords(ctx context.Context, cols []int, tester an
 
 			if use && bfReader != nil {
 				var err error
-				use, err = checkRowGroupBloomFilters(bfReader, rg, fieldIDToColIdx, rowGroupTester.BloomPreds)
+				use, err = checkRowGroupBloomFilters(bfReader, fileMeta, rg, fieldIDToColIdx, rowGroupTester.BloomPreds)
 				if err != nil {
 					return nil, err
 				}
@@ -2851,8 +2851,29 @@ func buildFieldIDToColIdx(meta *metadata.FileMetaData) map[int]int {
 // of its values present in the bloom filter. Returns true (keep) on any error or
 // missing bloom filter data — bloom filters are an optimisation, never a
 // correctness gate.
+// bloomBytesMatchPhysicalType prevents false-negative Bloom pruning after schema
+// promotion. The literal is encoded using the current table type, while an
+// older Parquet file may store a narrower physical type (int -> long or
+// float -> double). Its Bloom hash then cannot match the wider encoding.
+func bloomBytesMatchPhysicalType(physicalType parquet.Type, typeLen int, candidates [][]byte) bool {
+	width, variableWidth, ok := parquetDictionaryValueLayout(physicalType, typeLen)
+	if !ok {
+		return false
+	}
+	if variableWidth {
+		return true
+	}
+	for _, candidate := range candidates {
+		if len(candidate) != width {
+			return false
+		}
+	}
+	return true
+}
+
 func checkRowGroupBloomFilters(
 	bfReader *metadata.BloomFilterReader,
+	fileMeta *metadata.FileMetaData,
 	rg int,
 	fieldIDToColIdx map[int]int,
 	preds []RowGroupBloomPred,
@@ -2869,6 +2890,13 @@ func checkRowGroupBloomFilters(
 	for _, pred := range preds {
 		colIdx, ok := fieldIDToColIdx[pred.FieldID]
 		if !ok {
+			continue
+		}
+
+		column := fileMeta.Schema.Column(colIdx)
+		if !bloomBytesMatchPhysicalType(column.PhysicalType(), column.TypeLength(), pred.PhysBytes) {
+			// The physical encoding differs from the logical literal. Skipping
+			// the Bloom check is mandatory: a mismatch cannot prove absence.
 			continue
 		}
 
