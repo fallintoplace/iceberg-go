@@ -1814,6 +1814,21 @@ func resolveParquetStatsColumns(meta *metadata.FileMetaData, statsCols map[int]S
 	return columns
 }
 
+// addParquetNullCount retains an unknown total if any row group omits its
+// null_count. Treating missing counts as zero creates unsafe file metrics:
+// equality and null predicates may then prune live rows or delete whole files.
+func addParquetNullCount(counts map[int]int64, missing map[int]struct{}, fieldID int, hasCount bool, count int64) {
+	if !hasCount {
+		missing[fieldID] = struct{}{}
+		delete(counts, fieldID)
+
+		return
+	}
+	if _, unknown := missing[fieldID]; !unknown {
+		counts[fieldID] += count
+	}
+}
+
 func (p parquetFormat) DataFileStatsFromMeta(meta Metadata, statsCols map[int]StatisticsCollector, colMapping map[string]int, variantFieldIDs map[int]struct{}, arrowSchema *arrow.Schema) *DataFileStatistics {
 	pqmeta := meta.(*metadata.FileMetaData)
 	columns := resolveParquetStatsColumns(pqmeta, statsCols, colMapping, variantFieldIDs)
@@ -1822,6 +1837,7 @@ func (p parquetFormat) DataFileStatsFromMeta(meta Metadata, statsCols map[int]St
 		valueCounts     = make(map[int]int64)
 		splitOffsets    = make([]int64, 0)
 		nullValueCounts = make(map[int]int64)
+		missingNullCounts = make(map[int]struct{})
 		nanValueCounts  = make(map[int]int64)
 		invalidateCol   = make(map[int]struct{})
 		colAggs         = make(map[int]StatsAgg)
@@ -1888,7 +1904,9 @@ func (p parquetFormat) DataFileStatsFromMeta(meta Metadata, statsCols map[int]St
 			}
 
 			if stats.HasNullCount() {
-				nullValueCounts[fieldID] += stats.NullCount()
+				addParquetNullCount(nullValueCounts, missingNullCounts, fieldID, true, stats.NullCount())
+			} else {
+				addParquetNullCount(nullValueCounts, missingNullCounts, fieldID, false, 0)
 			}
 
 			if statsCol.Mode.Typ == MetricModeCounts || !stats.HasMinMax() {
