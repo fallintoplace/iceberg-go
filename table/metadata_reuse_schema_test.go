@@ -38,7 +38,8 @@ func TestReuseExistingSchemaDoesNotAddSchemaUpdate(t *testing.T) {
 
 func TestReuseNewlyAddedSchemaRetainsLastAddedID(t *testing.T) {
 	builder := builderWithoutChanges(2)
-	fields := append(schema().Fields(), iceberg.NestedField{
+	original := schema()
+	fields := append(original.Fields(), iceberg.NestedField{
 		ID: 4, Name: "added", Type: iceberg.PrimitiveTypes.String,
 	})
 	added := iceberg.NewSchema(10, fields...)
