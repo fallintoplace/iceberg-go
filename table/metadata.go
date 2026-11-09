@@ -814,10 +814,27 @@ func (b *MetadataBuilder) AddSchema(schema *iceberg.Schema) error {
 
 	newSchemaID := b.reuseOrCreateNewSchemaID(schema)
 
-	if _, err := b.GetSchemaByID(newSchemaID); err == nil {
-		if b.lastAddedSchemaID == nil || *b.lastAddedSchemaID != newSchemaID {
-			b.updates = append(b.updates, NewAddSchemaUpdate(schema))
+	if existing, err := b.GetSchemaByID(newSchemaID); err == nil {
+		// Reusing a schema is a no-op unless the last-column-id counter
+		// needs to advance. Java's TableMetadata.Builder uses the same rule.
+		if highestID := schema.HighestFieldID(); highestID > b.lastColumnId {
+			b.lastColumnId = highestID
+			b.updates = append(b.updates, NewAddSchemaUpdate(existing))
 			b.lastAddedSchemaID = &newSchemaID
+
+			return nil
+		}
+
+		// Only a schema actually added in these changes can be the last
+		// added schema used by a later set-current-schema -1 update.
+		if b.lastAddedSchemaID != nil && slices.ContainsFunc(b.updates, func(u Update) bool {
+			added, ok := u.(*addSchemaUpdate)
+
+			return ok && added.Schema != nil && added.Schema.ID == newSchemaID
+		}) {
+			b.lastAddedSchemaID = &newSchemaID
+		} else {
+			b.lastAddedSchemaID = nil
 		}
 
 		return nil
