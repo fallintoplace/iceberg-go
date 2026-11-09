@@ -263,6 +263,39 @@ func (t Table) NewTransactionOnBranch(branch string) (*Transaction, error) {
 	}, nil
 }
 
+// ValidateMetadataLocationCurrent checks that this table still points to the
+// expected metadata file. For catalog-backed tables it also reloads the catalog
+// pointer without modifying the caller's table handle. Catalogless table handles
+// can only check their locally held metadata location.
+func (t Table) ValidateMetadataLocationCurrent(ctx context.Context, expected string) error {
+	if t.metadataLocation != expected {
+		return fmt.Errorf("%w: table metadata changed from %q to %q",
+			ErrInvalidMetadata, expected, t.metadataLocation)
+	}
+	if t.cat == nil {
+		return nil
+	}
+
+	fresh, err := t.cat.LoadTable(ctx, slices.Clone(t.identifier))
+	if err != nil {
+		return fmt.Errorf("cannot validate current table metadata: %w", err)
+	}
+	if fresh == nil || fresh.metadata == nil {
+		return fmt.Errorf("%w: catalog returned no table metadata", ErrInvalidMetadata)
+	}
+	if t.metadata != nil {
+		if err := validateTableUUID(t.identifier, t.metadata.TableUUID(), fresh.metadata.TableUUID()); err != nil {
+			return err
+		}
+	}
+	if fresh.metadataLocation != expected {
+		return fmt.Errorf("%w: catalog table metadata changed from %q to %q",
+			ErrInvalidMetadata, expected, fresh.metadataLocation)
+	}
+
+	return nil
+}
+
 func (t *Table) Refresh(ctx context.Context) error {
 	fresh, err := t.cat.LoadTable(ctx, slices.Clone(t.identifier))
 	if err != nil {
