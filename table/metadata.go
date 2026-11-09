@@ -3037,21 +3037,31 @@ func (c *commonMetadata) checkPartitionSpecs() error {
 }
 
 func (c *commonMetadata) checkSortOrders() error {
-	if c.DefaultSortOrderID == UnsortedSortOrderID {
-		return nil
-	}
-
+	// Java indexes every sort order by its ID and rejects duplicates.
+	// Validate the complete list, even if the default order appears first
+	// or the default is the implicit unsorted order (ID 0).
+	seen := make(map[int]struct{}, len(c.SortOrderList))
+	defaultFound := c.DefaultSortOrderID == UnsortedSortOrderID
 	for _, o := range c.SortOrderList {
-		if o.OrderID() == c.DefaultSortOrderID {
-			if err := o.CheckCompatibility(c.CurrentSchema()); err != nil {
-				return fmt.Errorf("%w: default sort order %d is not compatible with current schema: %w", ErrInvalidMetadata, o.OrderID(), err)
-			}
-
-			return nil
+		id := o.OrderID()
+		if _, ok := seen[id]; ok {
+			return fmt.Errorf("%w: duplicate sort order ID %d", ErrInvalidMetadata, id)
 		}
-		if o.OrderID() == UnsortedSortOrderID && o.Len() != 0 {
+		seen[id] = struct{}{}
+
+		if id == UnsortedSortOrderID && o.Len() != 0 {
 			return fmt.Errorf("%w: sort order ID %d is reserved for unsorted order", ErrInvalidMetadata, UnsortedSortOrderID)
 		}
+		if id == c.DefaultSortOrderID {
+			if err := o.CheckCompatibility(c.CurrentSchema()); err != nil {
+				return fmt.Errorf("%w: default sort order %d is not compatible with current schema: %w", ErrInvalidMetadata, id, err)
+			}
+			defaultFound = true
+		}
+	}
+
+	if defaultFound {
+		return nil
 	}
 
 	return fmt.Errorf("%w: default-sort-order-id %d can't be found in %+v",
