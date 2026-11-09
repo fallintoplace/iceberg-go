@@ -3070,7 +3070,32 @@ func (c *commonMetadata) constructRefs() {
 	}
 }
 
+// A configured name mapping is authoritative for files without field IDs.
+// Invalid JSON must fail closed rather than silently falling back to the
+// current schema's names, which could return nulls or another column's data.
+func (c *commonMetadata) validateDefaultNameMapping() error {
+	value, ok := c.Props[DefaultNameMappingKey]
+	if !ok {
+		return nil
+	}
+
+	var mapping iceberg.NameMapping
+	if err := json.Unmarshal([]byte(value), &mapping); err != nil {
+		return fmt.Errorf("%w: invalid %s property: %w", ErrInvalidMetadata, DefaultNameMappingKey, err)
+	}
+	if mapping == nil {
+		return fmt.Errorf("%w: %s property must be a JSON array of field mappings",
+			ErrInvalidMetadata, DefaultNameMappingKey)
+	}
+
+	return nil
+}
+
 func (c *commonMetadata) validate() error {
+	if err := c.validateDefaultNameMapping(); err != nil {
+		return err
+	}
+
 	switch {
 	case c.LastColumnId < 0:
 		// last-column-id is required
