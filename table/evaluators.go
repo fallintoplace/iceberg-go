@@ -1805,6 +1805,10 @@ func (m *strictMetricsEval) VisitNotIn(t iceberg.BoundTerm, s iceberg.Set[iceber
 			panic(err)
 		}
 
+		if m.isNan(upperBound) {
+			return rowsMightNotMatch
+		}
+
 		values = removeBoundCheck(upperBound, values, -1)
 		if len(values) == 0 {
 			return rowsMustMatch
