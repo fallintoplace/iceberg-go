@@ -201,3 +201,125 @@ func TestSortFieldMultiArgSourceIDs(t *testing.T) {
 		assert.NotContains(t, string(data), `"source-ids"`)
 	})
 }
+
+func TestAssignFreshSortOrderIDsPreservesMultiSourceFields(t *testing.T) {
+	oldSchema := iceberg.NewSchema(0,
+		iceberg.NestedField{ID: 10, Name: "first", Type: iceberg.PrimitiveTypes.Int32, Required: true},
+		iceberg.NestedField{ID: 20, Name: "second", Type: iceberg.PrimitiveTypes.Int64, Required: true},
+	)
+	freshSchema := iceberg.NewSchema(1,
+		iceberg.NestedField{ID: 2, Name: "first", Type: iceberg.PrimitiveTypes.Int32, Required: true},
+		iceberg.NestedField{ID: 1, Name: "second", Type: iceberg.PrimitiveTypes.Int64, Required: true},
+	)
+
+	order, err := table.NewSortOrder(5, []table.SortField{{
+		SourceIDs: []int{20, 10},
+		Transform: iceberg.IdentityTransform{},
+		Direction: table.SortDESC,
+		NullOrder: table.NullsLast,
+	}})
+	require.NoError(t, err)
+
+	got, err := table.AssignFreshSortOrderIDsWithID(order, oldSchema, freshSchema, 9)
+	require.NoError(t, err)
+	assert.Equal(t, 9, got.OrderID())
+
+	var fieldCount int
+	for _, field := range got.Fields() {
+		fieldCount++
+		assert.Equal(t, []int{1, 2}, field.SourceIDs)
+		assert.Equal(t, table.SortDESC, field.Direction)
+		assert.Equal(t, table.NullsLast, field.NullOrder)
+	}
+	assert.Equal(t, 1, fieldCount)
+
+	data, err := json.Marshal(got)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"order-id": 9,
+		"fields": [{
+			"source-ids": [1, 2],
+			"transform": "identity",
+			"direction": "desc",
+			"null-order": "nulls-last"
+		}]
+	}`, string(data))
+
+	// Reassignment must not mutate the source order.
+	for _, field := range order.Fields() {
+		assert.Equal(t, []int{20, 10}, field.SourceIDs)
+	}
+}
+
+func TestAssignFreshSortOrderIDsSingleSource(t *testing.T) {
+	oldSchema := iceberg.NewSchema(0,
+		iceberg.NestedField{ID: 20, Name: "second", Type: iceberg.PrimitiveTypes.Int64},
+	)
+	freshSchema := iceberg.NewSchema(1,
+		iceberg.NestedField{ID: 1, Name: "second", Type: iceberg.PrimitiveTypes.Int64},
+	)
+	order, err := table.NewSortOrder(5, []table.SortField{{
+		SourceIDs: []int{20},
+		Transform: iceberg.IdentityTransform{},
+		Direction: table.SortASC,
+		NullOrder: table.NullsFirst,
+	}})
+	require.NoError(t, err)
+
+	got, err := table.AssignFreshSortOrderIDs(order, oldSchema, freshSchema)
+	require.NoError(t, err)
+	assert.Equal(t, table.InitialSortOrderID, got.OrderID())
+	for _, field := range got.Fields() {
+		assert.Equal(t, []int{1}, field.SourceIDs)
+	}
+	data, err := json.Marshal(got)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"source-id":1`)
+	assert.NotContains(t, string(data), `"source-ids"`)
+}
+
+func TestAssignFreshSortOrderIDsRejectsMissingSecondarySource(t *testing.T) {
+	oldSchema := iceberg.NewSchema(0,
+		iceberg.NestedField{ID: 10, Name: "first", Type: iceberg.PrimitiveTypes.Int32},
+		iceberg.NestedField{ID: 20, Name: "second", Type: iceberg.PrimitiveTypes.Int64},
+	)
+	freshSchema := iceberg.NewSchema(1,
+		iceberg.NestedField{ID: 1, Name: "first", Type: iceberg.PrimitiveTypes.Int32},
+		iceberg.NestedField{ID: 2, Name: "second", Type: iceberg.PrimitiveTypes.Int64},
+	)
+
+	for _, tc := range []struct {
+		name      string
+		sourceIDs []int
+		fresh     *iceberg.Schema
+		wantError string
+	}{
+		{
+			name:      "missing from old schema",
+			sourceIDs: []int{10, 999},
+			fresh:     freshSchema,
+			wantError: "cannot find source column id 999 in old schema",
+		},
+		{
+			name:      "missing from new schema",
+			sourceIDs: []int{10, 20},
+			fresh: iceberg.NewSchema(1,
+				iceberg.NestedField{ID: 1, Name: "first", Type: iceberg.PrimitiveTypes.Int32},
+			),
+			wantError: "cannot find field second in fresh schema",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			order, err := table.NewSortOrder(5, []table.SortField{{
+				SourceIDs: tc.sourceIDs,
+				Transform: iceberg.IdentityTransform{},
+				Direction: table.SortASC,
+				NullOrder: table.NullsFirst,
+			}})
+			require.NoError(t, err)
+
+			_, err = table.AssignFreshSortOrderIDs(order, oldSchema, tc.fresh)
+			require.ErrorContains(t, err, tc.wantError)
+		})
+	}
+}

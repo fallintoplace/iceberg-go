@@ -355,17 +355,28 @@ func AssignFreshSortOrderIDsWithID(sortOrder SortOrder, old, fresh *iceberg.Sche
 
 	fields := make([]SortField, 0, len(sortOrder.fields))
 	for _, field := range sortOrder.fields {
-		originalField, ok := old.FindColumnName(field.SourceID())
-		if !ok {
-			return SortOrder{}, fmt.Errorf("cannot find source column id %s in old schema", field.String())
+		if len(field.SourceIDs) == 0 {
+			return SortOrder{}, errors.New("cannot remap sort field with no source IDs")
 		}
-		freshField, ok := fresh.FindFieldByName(originalField)
-		if !ok {
-			return SortOrder{}, fmt.Errorf("cannot find field %s in fresh schema", originalField)
+
+		// A v3 multi-argument transform can reference several source columns.
+		// Reassign every ID by field name, keeping the argument order intact.
+		sourceIDs := make([]int, len(field.SourceIDs))
+		for i, sourceID := range field.SourceIDs {
+			originalName, ok := old.FindColumnName(sourceID)
+			if !ok {
+				return SortOrder{}, fmt.Errorf("cannot find source column id %d in old schema", sourceID)
+			}
+			freshField, ok := fresh.FindFieldByName(originalName)
+			if !ok {
+				return SortOrder{}, fmt.Errorf("cannot find field %s in fresh schema", originalName)
+			}
+
+			sourceIDs[i] = freshField.ID
 		}
 
 		fields = append(fields, SortField{
-			SourceIDs: []int{freshField.ID},
+			SourceIDs: sourceIDs,
 			Transform: field.Transform,
 			Direction: field.Direction,
 			NullOrder: field.NullOrder,
