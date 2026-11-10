@@ -35,7 +35,7 @@ func TestPartitionSpecRejectsInvalidSourceTypes(t *testing.T) {
 		{
 			name: "bucket boolean",
 			schema: iceberg.NewSchema(1,
-				iceberg.NestedField{ID: 1, Name: "flag", Type: iceberg.PrimitiveTypes.Boolean}),
+				iceberg.NestedField{ID: 1, Name: "flag", Type: iceberg.PrimitiveTypes.Bool}),
 			sourceID:  1,
 			transform: iceberg.BucketTransform{NumBuckets: 16},
 			wantError: "invalid source type boolean",
