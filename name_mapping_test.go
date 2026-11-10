@@ -117,6 +117,74 @@ func TestApplyNameMappingUsesAlias(t *testing.T) {
 	assert.Equal(t, 1, result.Field(0).ID)
 }
 
+func TestApplyNameMappingRejectsDuplicateAliases(t *testing.T) {
+	schema := iceberg.NewSchema(0,
+		iceberg.NestedField{ID: 100, Name: "shared", Type: iceberg.PrimitiveTypes.String},
+	)
+	mapping := iceberg.NameMapping{
+		{FieldID: new(1), Names: []string{"original", "shared"}},
+		{FieldID: new(2), Names: []string{"shared"}},
+	}
+
+	result, err := iceberg.ApplyNameMapping(schema, mapping)
+	require.Nil(t, result)
+	require.ErrorIs(t, err, iceberg.ErrInvalidSchema)
+	assert.ErrorContains(t, err, `duplicate name mapping "shared"`)
+}
+
+func TestApplyNameMappingRejectsDuplicateNestedAliases(t *testing.T) {
+	schema := iceberg.NewSchema(0,
+		iceberg.NestedField{
+			ID: 100, Name: "parent",
+			Type: &iceberg.StructType{FieldList: []iceberg.NestedField{
+				{ID: 101, Name: "shared", Type: iceberg.PrimitiveTypes.String},
+			}},
+		},
+	)
+	mapping := iceberg.NameMapping{
+		{FieldID: new(1), Names: []string{"parent"}, Fields: []iceberg.MappedField{
+			{FieldID: new(2), Names: []string{"original", "shared"}},
+			{FieldID: new(3), Names: []string{"shared"}},
+		}},
+	}
+
+	result, err := iceberg.ApplyNameMapping(schema, mapping)
+	require.Nil(t, result)
+	require.ErrorIs(t, err, iceberg.ErrInvalidSchema)
+	assert.ErrorContains(t, err, `duplicate name mapping "shared"`)
+}
+
+func TestApplyNameMappingAllowsSameNestedNameInDifferentStructs(t *testing.T) {
+	schema := iceberg.NewSchema(0,
+		iceberg.NestedField{
+			ID: 100, Name: "left",
+			Type: &iceberg.StructType{FieldList: []iceberg.NestedField{
+				{ID: 101, Name: "value", Type: iceberg.PrimitiveTypes.String},
+			}},
+		},
+		iceberg.NestedField{
+			ID: 200, Name: "right",
+			Type: &iceberg.StructType{FieldList: []iceberg.NestedField{
+				{ID: 201, Name: "value", Type: iceberg.PrimitiveTypes.String},
+			}},
+		},
+	)
+	mapping := iceberg.NameMapping{
+		{FieldID: new(1), Names: []string{"left"}, Fields: []iceberg.MappedField{
+			{FieldID: new(2), Names: []string{"value"}},
+		}},
+		{FieldID: new(3), Names: []string{"right"}, Fields: []iceberg.MappedField{
+			{FieldID: new(4), Names: []string{"value"}},
+		}},
+	}
+
+	result, err := iceberg.ApplyNameMapping(schema, mapping)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	assert.Equal(t, 2, result.Field(0).Type.(*iceberg.StructType).FieldList[0].ID)
+	assert.Equal(t, 4, result.Field(1).Type.(*iceberg.StructType).FieldList[0].ID)
+}
+
 func TestMappedFieldFindFieldByName(t *testing.T) {
 	root := iceberg.MappedField{Fields: []iceberg.MappedField{
 		{
