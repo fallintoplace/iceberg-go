@@ -44,9 +44,9 @@ per spec, with `referenced-data-file` and `cardinality` properties. The
 envelope is what `puffin.Writer` emits today; this is a Go-writer wire-
 format pin, not a strong Java cross-impl pin. The basic envelope shape is
 cross-checked by `TestWriterBitIdenticalWithJava`, but that test does not
-exercise empty `Fields` arrays or multi-key blob `Properties` — both of
-which this fixture relies on — and JSON key ordering of blob `Properties`
-is encoder-defined. The property values
+exercise populated `Fields` arrays or multi-key blob `Properties`. This
+fixture checks that `fields` contains `_pos` (2147483645), as in Iceberg Java.
+JSON key ordering of blob `Properties` is encoder-defined. The property values
 (`referenced-data-file=data/test.parquet`, `cardinality=5`,
 `created-by="iceberg-go test fixture"`) are fixture choices, not bytes
 inherited from any specific Java-emitted file.

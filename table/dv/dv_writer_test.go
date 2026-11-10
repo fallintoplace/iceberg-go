@@ -24,6 +24,7 @@ import (
 
 	"github.com/apache/iceberg-go"
 	iceio "github.com/apache/iceberg-go/io"
+	"github.com/apache/iceberg-go/puffin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -149,6 +150,32 @@ func TestDVWriterSingleDataFile(t *testing.T) {
 		"unpartitioned spec has id 0")
 
 	verifyDVReadBack(t, fs, df)
+}
+
+// TestDVWriterFlushStoresRowPositionFieldID inspects blobs written by Flush,
+// rather than constructing Puffin metadata directly in a test helper.
+func TestDVWriterFlushStoresRowPositionFieldID(t *testing.T) {
+	ctx := t.Context()
+	fs := newTestFS()
+	writer := NewDVWriter(fs, unpartitionedResolver())
+
+	for _, dataPath := range []string{"s3://bucket/data/a.parquet", "s3://bucket/data/b.parquet"} {
+		require.NoError(t, writer.Add(dataPath, []int64{1, 3}, 0, nil))
+	}
+	files, err := writer.Flush(ctx, "mem://test/field-id.puffin")
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+
+	file, err := fs.Open(ctx, files[0].FilePath())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, file.Close()) })
+
+	reader, err := puffin.NewReader(file)
+	require.NoError(t, err)
+	require.Len(t, reader.Blobs(), 2)
+	for _, blob := range reader.Blobs() {
+		require.Equal(t, []int32{iceberg.RowPositionFieldID}, blob.Fields)
+	}
 }
 
 func TestDVWriterMultipleDataFiles(t *testing.T) {

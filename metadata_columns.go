@@ -32,9 +32,13 @@ func IsReservedFieldID(fieldID int) bool {
 	return fieldID > MaxStructFieldID
 }
 
-// Row lineage metadata column field IDs (v3+). Reserved IDs are Integer.MAX_VALUE - 107
-// and Integer.MAX_VALUE - 108 per the Iceberg spec (Metadata Columns / Row Lineage).
+// Reserved metadata column IDs. _pos is Integer.MAX_VALUE - 2; v3 row
+// lineage fields are Integer.MAX_VALUE - 107 and -108.
 const (
+	// RowPositionFieldID is the field ID for _pos, the ordinal position
+	// of a row in its data file.
+	RowPositionFieldID = 2147483645
+
 	// RowIDFieldID is the field ID for _row_id (optional long). A unique long identifier for every row.
 	// Reserved as Integer.MAX_VALUE - 107.
 	RowIDFieldID = 2147483540
