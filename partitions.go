@@ -407,6 +407,9 @@ func (p *PartitionSpec) addSpecFieldInternal(schema *Schema, targetName string, 
 	if targetName == "" {
 		return errors.New("cannot use empty partition name")
 	}
+	if transform == nil {
+		return fmt.Errorf("%w: partition field %s has no transform", ErrInvalidPartitionSpec, targetName)
+	}
 	if err := validateTransform(transform); err != nil {
 		return err
 	}
