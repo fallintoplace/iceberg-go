@@ -410,8 +410,38 @@ func (p *PartitionSpec) addSpecFieldInternal(schema *Schema, targetName string, 
 	if err := validateTransform(transform); err != nil {
 		return err
 	}
-	if _, ok := field.Type.(VariantType); ok {
-		return fmt.Errorf("%w: cannot partition by %s source field: %s", ErrInvalidArgument, field.Type, field.Name)
+	// A void transform is used for v1 tombstones, so its original source
+	// does not need to be compatible with the current schema.
+	switch transform.(type) {
+	case VoidTransform, *VoidTransform:
+	default:
+		if _, ok := field.Type.(PrimitiveType); !ok {
+			return fmt.Errorf("%w: cannot partition by non-primitive source field %s: %s",
+				ErrInvalidArgument, field.Type, field.Name)
+		}
+		if !transform.CanTransform(field.Type) {
+			return fmt.Errorf("%w: invalid source type %s for partition transform %s on field %s",
+				ErrInvalidArgument, field.Type, transform, field.Name)
+		}
+
+		// Only struct nesting is allowed. Primitive list elements and map
+		// keys/values are not valid partition sources, even if their leaf
+		// types support the transform.
+		parents, err := IndexParents(schema)
+		if err != nil {
+			return err
+		}
+		for parentID, hasParent := parents[field.ID]; hasParent; parentID, hasParent = parents[parentID] {
+			parent, ok := schema.FindFieldByID(parentID)
+			if !ok {
+				return fmt.Errorf("%w: missing parent %d of partition source field %s",
+					ErrInvalidArgument, parentID, field.Name)
+			}
+			if _, ok := parent.Type.(*StructType); !ok {
+				return fmt.Errorf("%w: partition source field %s has non-struct parent %s",
+					ErrInvalidArgument, field.Name, parent.Type)
+			}
+		}
 	}
 	for _, existingField := range p.fields {
 		if existingField.Name == targetName {
