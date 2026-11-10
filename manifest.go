@@ -18,6 +18,7 @@
 package iceberg
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1266,6 +1267,24 @@ func (p *unknownPartitionFieldStats) update(any) error {
 	return nil
 }
 
+// compareManifestPartitionFloat orders signed zeros as required for Iceberg
+// partition bounds. NaNs are excluded before this comparison is called.
+func compareManifestPartitionFloat[T ~float32 | ~float64](left, right T) int {
+	if left == 0 && right == 0 {
+		leftNegative := math.Signbit(float64(left))
+		rightNegative := math.Signbit(float64(right))
+		if leftNegative != rightNegative {
+			if leftNegative {
+				return -1
+			}
+
+			return 1
+		}
+	}
+
+	return cmp.Compare(left, right)
+}
+
 func makePartitionFieldStats[T LiteralType](convert partitionValueConverter[T]) fieldStats {
 	return &partitionFieldStats[T]{
 		cmp:     getComparator[T](),
@@ -1578,9 +1597,15 @@ func newPartitionFieldStat(typ PrimitiveType) (fieldStats, error) {
 	case Int64Type:
 		return makePartitionFieldStats[int64](convertPartitionInt64), nil
 	case Float32Type:
-		return makePartitionFieldStats[float32](convertPartitionFloat32), nil
+		return &partitionFieldStats[float32]{
+			cmp:     compareManifestPartitionFloat[float32],
+			convert: convertPartitionFloat32,
+		}, nil
 	case Float64Type:
-		return makePartitionFieldStats[float64](convertPartitionFloat64), nil
+		return &partitionFieldStats[float64]{
+			cmp:     compareManifestPartitionFloat[float64],
+			convert: convertPartitionFloat64,
+		}, nil
 	case StringType:
 		return makePartitionFieldStats[string](convertPartitionString), nil
 	case DateType:
