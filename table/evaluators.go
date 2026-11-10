@@ -545,7 +545,9 @@ func (m *manifestEvalVisitor) VisitStartsWith(term iceberg.BoundTerm, lit iceber
 	}
 
 	if field.UpperBound == nil {
-		return rowsCannotMatch
+		// Missing upper bounds cannot prove that a prefix is absent.
+		// Keep the manifest unless the lower bound already ruled it out.
+		return rowsMightMatch
 	}
 
 	upper, err := iceberg.LiteralFromBytes(term.Ref().Type(), *field.UpperBound)
