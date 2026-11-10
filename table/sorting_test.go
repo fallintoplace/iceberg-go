@@ -201,3 +201,127 @@ func TestSortFieldMultiArgSourceIDs(t *testing.T) {
 		assert.NotContains(t, string(data), `"source-ids"`)
 	})
 }
+
+func TestAssignFreshSortOrderIDsPreservesAllSources(t *testing.T) {
+	oldSchema := iceberg.NewSchema(0,
+		iceberg.NestedField{ID: 10, Name: "first", Type: iceberg.PrimitiveTypes.Int32},
+		iceberg.NestedField{ID: 20, Name: "second", Type: iceberg.PrimitiveTypes.Int32},
+		iceberg.NestedField{ID: 30, Name: "third", Type: iceberg.PrimitiveTypes.Int32},
+	)
+	// The new schema reorders the columns and gives them unrelated IDs.
+	freshSchema := iceberg.NewSchema(1,
+		iceberg.NestedField{ID: 100, Name: "second", Type: iceberg.PrimitiveTypes.Int32},
+		iceberg.NestedField{ID: 200, Name: "third", Type: iceberg.PrimitiveTypes.Int32},
+		iceberg.NestedField{ID: 300, Name: "first", Type: iceberg.PrimitiveTypes.Int32},
+	)
+	sortOrder, err := table.NewSortOrder(7, []table.SortField{
+		{
+			SourceIDs: []int{20, 10, 30},
+			Transform: iceberg.IdentityTransform{},
+			Direction: table.SortDESC,
+			NullOrder: table.NullsLast,
+		},
+		{
+			SourceIDs: []int{30},
+			Transform: iceberg.IdentityTransform{},
+			Direction: table.SortASC,
+			NullOrder: table.NullsFirst,
+		},
+	})
+	require.NoError(t, err)
+
+	remapped, err := table.AssignFreshSortOrderIDsWithID(sortOrder, oldSchema, freshSchema, 19)
+	require.NoError(t, err)
+	assert.Equal(t, 19, remapped.OrderID())
+
+	var fields []table.SortField
+	for _, field := range remapped.Fields() {
+		fields = append(fields, field)
+	}
+	require.Len(t, fields, 2)
+	assert.Equal(t, []int{100, 300, 200}, fields[0].SourceIDs)
+	assert.Equal(t, table.SortDESC, fields[0].Direction)
+	assert.Equal(t, table.NullsLast, fields[0].NullOrder)
+	assert.Equal(t, []int{200}, fields[1].SourceIDs)
+
+	// The original sort order must not be modified by remapping.
+	for _, field := range sortOrder.Fields() {
+		assert.Equal(t, []int{20, 10, 30}, field.SourceIDs)
+		break
+	}
+
+	data, err := json.Marshal(remapped)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"order-id": 19,
+		"fields": [
+			{"source-ids": [100, 300, 200], "transform": "identity", "direction": "desc", "null-order": "nulls-last"},
+			{"source-id": 200, "transform": "identity", "direction": "asc", "null-order": "nulls-first"}
+		]
+	}`, string(data))
+}
+
+func TestAssignFreshSortOrderIDsRejectsMissingSecondarySources(t *testing.T) {
+	oldSchema := iceberg.NewSchema(0,
+		iceberg.NestedField{ID: 10, Name: "left", Type: iceberg.PrimitiveTypes.Int32},
+		iceberg.NestedField{ID: 20, Name: "right", Type: iceberg.PrimitiveTypes.Int32},
+	)
+	fullSchema := iceberg.NewSchema(1,
+		iceberg.NestedField{ID: 30, Name: "left", Type: iceberg.PrimitiveTypes.Int32},
+		iceberg.NestedField{ID: 40, Name: "right", Type: iceberg.PrimitiveTypes.Int32},
+	)
+	partialSchema := iceberg.NewSchema(1,
+		iceberg.NestedField{ID: 30, Name: "left", Type: iceberg.PrimitiveTypes.Int32},
+	)
+	for _, tt := range []struct {
+		name      string
+		sourceIDs []int
+		fresh     *iceberg.Schema
+		wantError string
+	}{
+		{"missing old secondary source", []int{10, 99}, fullSchema, "source column id 99"},
+		{"missing fresh secondary source", []int{10, 20}, partialSchema, "field right"},
+		{"empty sources", nil, fullSchema, "no source IDs"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			order, err := table.NewSortOrder(7, []table.SortField{{
+				SourceIDs: tt.sourceIDs,
+				Transform: iceberg.IdentityTransform{},
+				Direction: table.SortASC,
+				NullOrder: table.NullsFirst,
+			}})
+			require.NoError(t, err)
+
+			_, err = table.AssignFreshSortOrderIDsWithID(order, oldSchema, tt.fresh, 8)
+			require.ErrorContains(t, err, tt.wantError)
+		})
+	}
+}
+
+func TestNewMetadataPreservesMultiSourceSortOrder(t *testing.T) {
+	schema := iceberg.NewSchema(0,
+		iceberg.NestedField{ID: 71, Name: "first", Type: iceberg.PrimitiveTypes.Int32},
+		iceberg.NestedField{ID: 92, Name: "second", Type: iceberg.PrimitiveTypes.Int32},
+	)
+	sortOrder, err := table.NewSortOrder(55, []table.SortField{{
+		SourceIDs: []int{92, 71},
+		Transform: iceberg.IdentityTransform{},
+		Direction: table.SortDESC,
+		NullOrder: table.NullsLast,
+	}})
+	require.NoError(t, err)
+
+	meta, err := table.NewMetadata(schema, nil, sortOrder, "s3://warehouse/db/table",
+		iceberg.Properties{table.PropertyFormatVersion: "3"})
+	require.NoError(t, err)
+	require.Len(t, meta.SortOrders(), 1)
+
+	data, err := json.Marshal(meta.SortOrders()[0])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"order-id": 1,
+		"fields": [
+			{"source-ids": [2, 1], "transform": "identity", "direction": "desc", "null-order": "nulls-last"}
+		]
+	}`, string(data))
+}
