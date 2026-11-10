@@ -191,7 +191,8 @@ func (m *manifestEvalVisitor) visitIn(term iceberg.BoundTerm, literals iceberg.S
 	hasExtrema := minLit != nil && maxLit != nil
 
 	if field.LowerBound == nil {
-		return rowsCannotMatch
+		// An upper bound proves non-null partition values may exist.
+		return field.UpperBound != nil
 	}
 
 	lower, err := iceberg.LiteralFromBytes(term.Type(), *field.LowerBound)
@@ -253,7 +254,7 @@ func (m *manifestEvalVisitor) VisitNotNan(term iceberg.BoundTerm) bool {
 	pos := term.Ref().Pos()
 	field := m.partitionFields[pos]
 
-	if field.ContainsNaN != nil && *field.ContainsNaN && !field.ContainsNull && field.LowerBound == nil {
+	if field.ContainsNaN != nil && *field.ContainsNaN && !field.ContainsNull && field.LowerBound == nil && field.UpperBound == nil {
 		return rowsCannotMatch
 	}
 
@@ -277,7 +278,7 @@ func (m *manifestEvalVisitor) VisitNotNull(term iceberg.BoundTerm) bool {
 
 	// ContainsNull encodes whether at least one partition value is null
 	// lowerBound is null if all partition values are null
-	allNull := field.ContainsNull && field.LowerBound == nil
+	allNull := field.ContainsNull && field.LowerBound == nil && field.UpperBound == nil
 	if allNull && (term.Ref().Type().Equals(iceberg.PrimitiveTypes.Float32) || term.Ref().Type().Equals(iceberg.PrimitiveTypes.Float64)) {
 		// floating point types may include NaN values, which we check separately
 		// in case bounds don't include NaN values, ContainsNaN needsz to be checked
@@ -391,8 +392,8 @@ func (m *manifestEvalVisitor) VisitEqual(term iceberg.BoundTerm, lit iceberg.Lit
 	field := m.partitionFields[pos]
 
 	if field.LowerBound == nil || field.UpperBound == nil {
-		// values are all null and literal cannot contain null
-		return rowsCannotMatch
+		// A single omitted bound cannot prove that all partition values are null.
+		return field.LowerBound != nil || field.UpperBound != nil
 	}
 
 	lower, err := iceberg.LiteralFromBytes(term.Ref().Type(), *field.LowerBound)
@@ -428,7 +429,7 @@ func (m *manifestEvalVisitor) VisitGreaterEqual(term iceberg.BoundTerm, lit iceb
 	field := m.partitionFields[pos]
 
 	if field.UpperBound == nil {
-		return rowsCannotMatch
+		return field.LowerBound != nil
 	}
 
 	upper, err := iceberg.LiteralFromBytes(term.Ref().Type(), *field.UpperBound)
@@ -448,7 +449,7 @@ func (m *manifestEvalVisitor) VisitGreater(term iceberg.BoundTerm, lit iceberg.L
 	field := m.partitionFields[pos]
 
 	if field.UpperBound == nil {
-		return rowsCannotMatch
+		return field.LowerBound != nil
 	}
 
 	upper, err := iceberg.LiteralFromBytes(term.Ref().Type(), *field.UpperBound)
@@ -468,7 +469,7 @@ func (m *manifestEvalVisitor) VisitLessEqual(term iceberg.BoundTerm, lit iceberg
 	field := m.partitionFields[pos]
 
 	if field.LowerBound == nil {
-		return rowsCannotMatch
+		return field.UpperBound != nil
 	}
 
 	lower, err := iceberg.LiteralFromBytes(term.Ref().Type(), *field.LowerBound)
@@ -488,7 +489,7 @@ func (m *manifestEvalVisitor) VisitLess(term iceberg.BoundTerm, lit iceberg.Lite
 	field := m.partitionFields[pos]
 
 	if field.LowerBound == nil {
-		return rowsCannotMatch
+		return field.UpperBound != nil
 	}
 
 	lower, err := iceberg.LiteralFromBytes(term.Ref().Type(), *field.LowerBound)
@@ -517,7 +518,7 @@ func (m *manifestEvalVisitor) VisitStartsWith(term iceberg.BoundTerm, lit iceber
 	lenPrefix := len(prefix)
 
 	if field.LowerBound == nil {
-		return rowsCannotMatch
+		return field.UpperBound != nil
 	}
 
 	lower, err := iceberg.LiteralFromBytes(term.Ref().Type(), *field.LowerBound)
@@ -545,7 +546,7 @@ func (m *manifestEvalVisitor) VisitStartsWith(term iceberg.BoundTerm, lit iceber
 	}
 
 	if field.UpperBound == nil {
-		return rowsCannotMatch
+		return rowsMightMatch
 	}
 
 	upper, err := iceberg.LiteralFromBytes(term.Ref().Type(), *field.UpperBound)
