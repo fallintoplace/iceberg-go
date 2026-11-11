@@ -57,12 +57,12 @@ func TestParquetColumnCompressionOptions(t *testing.T) {
 	}, nil)
 	format := parquetFormat{}
 	props := iceberg.Properties{
-		ParquetCompressionKey: "zstd",
-		ParquetCompressionLevelKey: "9",
-		ParquetCompressionColumnCodecKeyPrefix + ".id": "SNAPPY",
+		ParquetCompressionKey:                                     "zstd",
+		ParquetCompressionLevelKey:                                "9",
+		ParquetCompressionColumnCodecKeyPrefix + ".id":            "SNAPPY",
 		ParquetCompressionColumnCodecKeyPrefix + ".items.element": "gzip",
 		ParquetCompressionColumnLevelKeyPrefix + ".items.element": "6",
-		ParquetCompressionColumnLevelKeyPrefix + ".payload": "3",
+		ParquetCompressionColumnLevelKeyPrefix + ".payload":       "3",
 	}
 
 	config, ok := format.GetWriteProperties(props).(parquetColumnCompressionConfig)
@@ -89,9 +89,9 @@ func TestParquetColumnCompressionInvalidValues(t *testing.T) {
 		compressionField(1, "id", arrow.PrimitiveTypes.Int32),
 	}, nil)
 	tests := []struct {
-		name string
+		name  string
 		props iceberg.Properties
-		want string
+		want  string
 	}{
 		{"unknown codec", iceberg.Properties{ParquetCompressionColumnCodecKeyPrefix + ".id": "invalid"}, "unsupported Parquet compression codec"},
 		{"non-numeric level", iceberg.Properties{ParquetCompressionColumnLevelKeyPrefix + ".id": "abc"}, "invalid Parquet compression level"},
@@ -141,8 +141,8 @@ func TestParquetColumnCompressionWritesMixedCodecs(t *testing.T) {
 	defer batch.Release()
 
 	props := iceberg.Properties{
-		ParquetCompressionKey: "zstd",
-		ParquetCompressionLevelKey: "9",
+		ParquetCompressionKey:                          "zstd",
+		ParquetCompressionLevelKey:                     "9",
 		ParquetCompressionColumnCodecKeyPrefix + ".id": "snappy",
 	}
 	format := parquetFormat{}
@@ -150,8 +150,8 @@ func TestParquetColumnCompressionWritesMixedCodecs(t *testing.T) {
 	const path = "mem://column-compression/data.parquet"
 	writer, err := format.NewFileWriter(context.Background(), fs, nil, WriteFileInfo{
 		FileSchema: fileSchema,
-		Spec: *iceberg.UnpartitionedSpec,
-		FileName: path,
+		Spec:       *iceberg.UnpartitionedSpec,
+		FileName:   path,
 		WriteProps: format.GetWriteProperties(props),
 		StatsCols: map[int]StatisticsCollector{
 			1: {FieldID: 1, Mode: MetricsMode{Typ: MetricModeFull}, ColName: "id", IcebergTyp: iceberg.PrimitiveTypes.Int32},
