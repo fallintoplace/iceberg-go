@@ -357,19 +357,11 @@ type ParquetFileWriter struct {
 func (p parquetFormat) NewFileWriter(ctx context.Context, fs iceio.WriteFileIO,
 	partitionValues map[int]any, info WriteFileInfo, arrowSchema *arrow.Schema,
 ) (FileWriter, error) {
-	fw, err := fs.Create(info.FileName)
-	if err != nil {
-		return nil, err
-	}
-
 	colMapping, err := p.PathToIDMapping(info.FileSchema)
 	if err != nil {
-		fw.Close()
-
 		return nil, err
 	}
 
-	counter := &internal.CountingWriter{W: fw}
 	mem := compute.GetAllocator(ctx)
 	arrProps := pqarrow.NewArrowWriterProperties(pqarrow.WithAllocator(mem), pqarrow.WithStoreSchema())
 	var props []parquet.WriterProperty
@@ -379,15 +371,20 @@ func (p parquetFormat) NewFileWriter(ctx context.Context, fs iceio.WriteFileIO,
 	case parquetColumnCompressionConfig:
 		props, err = configured.forSchema(info.FileSchema, arrowSchema, arrProps)
 		if err != nil {
-			fw.Close()
 			return nil, err
 		}
 	default:
-		fw.Close()
 		return nil, fmt.Errorf("%w: unsupported Parquet writer properties %T", iceberg.ErrInvalidArgument, info.WriteProps)
 	}
 	writerProps := parquet.NewWriterProperties(props...)
 
+	// Validate schema and column settings before creating the output file.
+	fw, err := fs.Create(info.FileName)
+	if err != nil {
+		return nil, err
+	}
+
+	counter := &internal.CountingWriter{W: fw}
 	writer, err := pqarrow.NewFileWriter(arrowSchema, counter, writerProps, arrProps)
 	if err != nil {
 		fw.Close()
