@@ -37,7 +37,6 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/decimal128"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/apache/arrow-go/v18/parquet"
-	"github.com/apache/arrow-go/v18/parquet/compress"
 	"github.com/apache/arrow-go/v18/parquet/file"
 	"github.com/apache/arrow-go/v18/parquet/metadata"
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
@@ -64,6 +63,8 @@ const (
 	ParquetCompressionDefault                = "zstd"
 	ParquetCompressionLevelKey               = "write.parquet.compression-level"
 	ParquetCompressionLevelDefault           = -1
+	ParquetCompressionColumnCodecKeyPrefix   = "write.parquet.compression-codec.column"
+	ParquetCompressionColumnLevelKeyPrefix   = "write.parquet.compression-level.column"
 	ParquetBloomFilterMaxBytesKey            = "write.parquet.bloom-filter-max-bytes"
 	ParquetBloomFilterMaxBytesDefault        = 1024 * 1024
 	ParquetBloomFilterColumnEnabledKeyPrefix = "write.parquet.bloom-filter-enabled.column"
@@ -260,25 +261,8 @@ func (parquetFormat) GetWriteProperties(props iceberg.Properties) any {
 	compressionLevel := props.GetInt(ParquetCompressionLevelKey,
 		ParquetCompressionLevelDefault)
 
-	var codec compress.Compression
-	switch compression {
-	case "snappy":
-		codec = compress.Codecs.Snappy
-	case "zstd":
-		codec = compress.Codecs.Zstd
-	case "uncompressed":
-		codec = compress.Codecs.Uncompressed
-	case "gzip":
-		codec = compress.Codecs.Gzip
-	case "brotli":
-		codec = compress.Codecs.Brotli
-	case "lz4":
-		codec = compress.Codecs.Lz4
-	case "lz4raw":
-		codec = compress.Codecs.Lz4Raw
-	case "lzo":
-		codec = compress.Codecs.Lzo
-	default:
+	codec, valid := parquetCompressionCodec(compression)
+	if !valid {
 		slog.Warn("unrecognized compression codec, falling back to uncompressed", "codec", compression)
 	}
 
@@ -303,6 +287,28 @@ func (parquetFormat) GetWriteProperties(props iceberg.Properties) any {
 		// "yes", is false. strconv.ParseBool behaves differently ("1" → true).
 		enabled := strings.EqualFold(val, "true")
 		writerProps = append(writerProps, parquet.WithBloomFilterEnabledFor(colName, enabled))
+	}
+
+	// Column names in these keys are Iceberg paths. Physical Parquet paths
+	// are resolved when the file schema is available in NewFileWriter.
+	config := parquetColumnCompressionConfig{}
+	for key, value := range props {
+		if column, ok := strings.CutPrefix(key, ParquetCompressionColumnCodecKeyPrefix+"."); ok && column != "" {
+			if config.codecs == nil {
+				config.codecs = make(map[string]string)
+			}
+			config.codecs[column] = value
+		}
+		if column, ok := strings.CutPrefix(key, ParquetCompressionColumnLevelKeyPrefix+"."); ok && column != "" {
+			if config.levels == nil {
+				config.levels = make(map[string]string)
+			}
+			config.levels[column] = value
+		}
+	}
+	if len(config.codecs) > 0 || len(config.levels) > 0 {
+		config.base = writerProps
+		return config
 	}
 
 	return writerProps
@@ -365,8 +371,22 @@ func (p parquetFormat) NewFileWriter(ctx context.Context, fs iceio.WriteFileIO,
 
 	counter := &internal.CountingWriter{W: fw}
 	mem := compute.GetAllocator(ctx)
-	writerProps := parquet.NewWriterProperties(info.WriteProps.([]parquet.WriterProperty)...)
 	arrProps := pqarrow.NewArrowWriterProperties(pqarrow.WithAllocator(mem), pqarrow.WithStoreSchema())
+	var props []parquet.WriterProperty
+	switch configured := info.WriteProps.(type) {
+	case []parquet.WriterProperty:
+		props = configured
+	case parquetColumnCompressionConfig:
+		props, err = configured.forSchema(info.FileSchema, arrowSchema, arrProps)
+		if err != nil {
+			fw.Close()
+			return nil, err
+		}
+	default:
+		fw.Close()
+		return nil, fmt.Errorf("%w: unsupported Parquet writer properties %T", iceberg.ErrInvalidArgument, info.WriteProps)
+	}
+	writerProps := parquet.NewWriterProperties(props...)
 
 	writer, err := pqarrow.NewFileWriter(arrowSchema, counter, writerProps, arrProps)
 	if err != nil {
