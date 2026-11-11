@@ -18,7 +18,6 @@
 package internal
 
 import (
-	"bytes"
 	"context"
 	"strconv"
 	"testing"
@@ -163,9 +162,10 @@ func TestParquetColumnCompressionWritesMixedCodecs(t *testing.T) {
 	_, err = writer.Close()
 	require.NoError(t, err)
 
-	data, err := fs.ReadFile(path)
+	input, err := fs.Open(path)
 	require.NoError(t, err)
-	rdr, err := file.NewParquetReader(bytes.NewReader(data))
+	defer input.Close()
+	rdr, err := file.NewParquetReader(input)
 	require.NoError(t, err)
 	defer rdr.Close()
 	rg := rdr.MetaData().RowGroup(0)
