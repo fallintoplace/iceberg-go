@@ -35,6 +35,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 )
 
+// EndpointKey configures a custom AWS KMS endpoint for the registry client.
+const EndpointKey = "kms.endpoint"
+
 type kmsAPI interface {
 	Encrypt(context.Context, *kms.EncryptInput, ...func(*kms.Options)) (*kms.EncryptOutput, error)
 	Decrypt(context.Context, *kms.DecryptInput, ...func(*kms.Options)) (*kms.DecryptOutput, error)
@@ -72,7 +75,7 @@ func init() {
 			cfg.Region = region
 		}
 
-		if endpoint := props["kms.endpoint"]; endpoint != "" {
+		if endpoint := props[EndpointKey]; endpoint != "" {
 			return NewClient(cfg, func(options *kms.Options) {
 				options.BaseEndpoint = aws.String(endpoint)
 			}), nil

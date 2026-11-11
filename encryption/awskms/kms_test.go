@@ -230,7 +230,7 @@ func TestRegistryUsesKMSEndpoint(t *testing.T) {
 	loaded, err := encryption.LoadKeyManagementClient(utils.WithAWSConfig(t.Context(), &supplied), map[string]string{
 		encryption.KMSTypeKey: "aws",
 		"client.region":       "eu-west-1",
-		"kms.endpoint":        server.URL,
+		EndpointKey:           server.URL,
 	})
 	require.NoError(t, err)
 	client, ok := loaded.(*Client)
