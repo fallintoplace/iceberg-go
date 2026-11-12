@@ -43,6 +43,102 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+
+// orphanRefreshCatalog simulates a second catalog client committing after a
+// table has been loaded by an orphan-cleanup caller.
+type orphanRefreshCatalog struct {
+	latest    *table.Table
+	loadErr   error
+	loadCount int
+}
+
+func (c *orphanRefreshCatalog) LoadTable(_ context.Context, _ table.Identifier) (*table.Table, error) {
+	c.loadCount++
+
+	return c.latest, c.loadErr
+}
+
+func (*orphanRefreshCatalog) CommitTable(
+	context.Context, table.Identifier, []table.Requirement, []table.Update,
+) (table.Metadata, string, error) {
+	return nil, "", errors.New("unexpected commit")
+}
+
+func TestPlanOrphanFilesRefreshesMetadataBeforeDeleting(t *testing.T) {
+	ctx := context.Background()
+	const (
+		location         = "s3://bucket/table"
+		oldMetadataPath  = location + "/metadata/v1.metadata.json"
+		newMetadataPath  = location + "/metadata/v2.metadata.json"
+		manifestPath     = location + "/metadata/manifest-1.avro"
+		manifestListPath = location + "/metadata/snap-1.avro"
+		liveDataPath     = location + "/data/live.parquet"
+		orphanDataPath   = location + "/data/orphan.parquet"
+	)
+
+	staleMeta, err := table.ParseMetadataString(buildMetaJSON(metaJSONOpts{}))
+	require.NoError(t, err)
+
+	// Catalog metadata advances after the caller loaded staleMeta.
+	latestMeta, err := table.ParseMetadataString(buildMetaJSON(metaJSONOpts{
+		snapshots: fmt.Sprintf(
+			`{"snapshot-id":1,"timestamp-ms":1000,"manifest-list":%q}`, manifestListPath),
+	}))
+	require.NoError(t, err)
+
+	manifestIO := newTrackingIO()
+	mf := writeManifest(t, manifestIO, 1, 1, manifestPath, liveDataPath)
+	writeManifestList(t, manifestIO, 1, manifestListPath, []iceberg.ManifestFile{mf})
+
+	fs := iceio.NewMemFS()
+	for name, data := range manifestIO.files {
+		require.NoError(t, fs.WriteFile(ctx, name, data))
+	}
+	for _, path := range []string{newMetadataPath, liveDataPath, orphanDataPath} {
+		require.NoError(t, fs.WriteFile(ctx, path, []byte("file")))
+	}
+
+	ident := table.Identifier{"ns", "tbl"}
+	latest := table.New(ident, latestMeta, newMetadataPath, testFSF(fs), nil)
+	cat := &orphanRefreshCatalog{latest: latest}
+	stale := table.New(ident, staleMeta, oldMetadataPath, testFSF(fs), cat)
+
+	plan, err := PlanOrphanFiles(ctx, stale, WithCleanupFilesOlderThan(0))
+	require.NoError(t, err)
+	assert.Equal(t, []string{orphanDataPath}, plan.Files())
+	assert.Equal(t, 1, cat.loadCount)
+	assert.Equal(t, oldMetadataPath, stale.MetadataLocation(), "planning must not modify the caller's table")
+	assert.Empty(t, stale.Metadata().Snapshots())
+
+	result, err := DeleteOrphanFiles(ctx, stale, WithCleanupFilesOlderThan(0))
+	require.NoError(t, err)
+	assert.Equal(t, []string{orphanDataPath}, result.DeletedFiles)
+	assert.Equal(t, 2, cat.loadCount)
+
+	for _, path := range []string{newMetadataPath, manifestPath, manifestListPath, liveDataPath} {
+		f, err := fs.Open(ctx, path)
+		require.NoError(t, err, "live file must survive orphan cleanup: %s", path)
+		require.NoError(t, f.Close())
+	}
+	_, err = fs.Open(ctx, orphanDataPath)
+	require.ErrorIs(t, err, stdfs.ErrNotExist)
+}
+
+func TestPlanOrphanFilesFailsClosedWhenRefreshFails(t *testing.T) {
+	ctx := context.Background()
+	meta, err := table.NewMetadata(iceberg.NewSchema(0), nil, table.UnsortedSortOrder, "mem://refresh-error/table", nil)
+	require.NoError(t, err)
+
+	fs := iceio.NewMemFS()
+	cat := &orphanRefreshCatalog{loadErr: errors.New("catalog unavailable")}
+	tbl := table.New(table.Identifier{"ns", "tbl"}, meta, "mem://refresh-error/table/metadata/v1",
+		testFSF(fs), cat)
+
+	_, err = PlanOrphanFiles(ctx, tbl)
+	require.ErrorContains(t, err, "catalog unavailable")
+	assert.Equal(t, 1, cat.loadCount)
+}
+
 func TestPrefixMismatchMode_String(t *testing.T) {
 	tests := []struct {
 		mode     PrefixMismatchMode
