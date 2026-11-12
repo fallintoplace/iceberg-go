@@ -1986,6 +1986,63 @@ func TestAddSnapshotStaleValuesAreCommitConflicts(t *testing.T) {
 	})
 }
 
+func TestAddSnapshotV3RejectsFirstRowIDAheadOfNextRowID(t *testing.T) {
+	builder := freshMetadataBuilder(t, 3)
+	firstRowID, addedRows := int64(1), int64(1)
+	snapshot := freshBuilderSnapshot(1, nil, 0, time.Now().UnixMilli())
+	snapshot.FirstRowID, snapshot.AddedRows = &firstRowID, &addedRows
+
+	err := builder.AddSnapshot(&snapshot)
+	require.ErrorIs(t, err, ErrInvalidRowLineage)
+	require.ErrorContains(t, err, "first-row-id 1 is ahead of table next-row-id 0")
+	require.Zero(t, builder.NextRowID())
+
+	meta, err := builder.Build()
+	require.NoError(t, err)
+	require.Empty(t, meta.Snapshots())
+}
+
+func TestAddSnapshotV3RejectsForwardRowIDAfterAllocation(t *testing.T) {
+	builder := freshMetadataBuilder(t, 3)
+	now := time.Now().UnixMilli()
+	startRowID, addedRows := int64(0), int64(5)
+	committed := freshBuilderSnapshot(1, nil, 1, now)
+	committed.FirstRowID, committed.AddedRows = &startRowID, &addedRows
+	require.NoError(t, builder.AddSnapshot(&committed))
+	require.Equal(t, int64(5), builder.NextRowID())
+
+	parentID := int64(1)
+	forwardRowID, moreRows := int64(6), int64(1)
+	invalid := freshBuilderSnapshot(2, &parentID, 2, now+1)
+	invalid.FirstRowID, invalid.AddedRows = &forwardRowID, &moreRows
+	updateCount := len(builder.updates)
+	lastUpdated := builder.LastUpdatedMS()
+	lastSequence := builder.currentLastSequenceNumber()
+	err := builder.AddSnapshot(&invalid)
+	require.ErrorIs(t, err, ErrInvalidRowLineage)
+	require.NotErrorIs(t, err, ErrCommitFailed)
+	require.Equal(t, int64(5), builder.NextRowID())
+	require.Len(t, builder.updates, updateCount)
+	require.Equal(t, lastUpdated, builder.LastUpdatedMS())
+	require.Equal(t, lastSequence, builder.currentLastSequenceNumber())
+
+	meta, err := builder.Build()
+	require.NoError(t, err)
+	require.Len(t, meta.Snapshots(), 1)
+	require.Equal(t, int64(1), meta.Snapshots()[0].SnapshotID)
+
+	firstRowID := builder.NextRowID()
+	invalid.FirstRowID = &firstRowID
+	require.NoError(t, builder.AddSnapshot(&invalid))
+	require.Equal(t, int64(6), builder.NextRowID())
+	require.Len(t, builder.updates, updateCount+1)
+
+	meta, err = builder.Build()
+	require.NoError(t, err)
+	require.Len(t, meta.Snapshots(), 2)
+	require.Equal(t, int64(2), meta.Snapshots()[1].SnapshotID)
+}
+
 func TestAddSnapshotUpdateOnBuilderWithoutBase(t *testing.T) {
 	builder := freshMetadataBuilder(t, 2)
 	parentSnapshotID := int64(1)
@@ -3623,7 +3680,7 @@ func TestComplexTypeDefaultValidation(t *testing.T) {
 		)
 		err := checkSchemaCompatibility(schema, 3)
 		require.Error(t, err)
-		require.ErrorContains(t, err, "struct type field 's' (id: 1) must have null or JSON object initial-default")
+		require.ErrorContains(t, err, "struct type field 's' (id: 1) must have null or empty JSON object initial-default")
 	})
 
 	t.Run("InvalidStructWriteDefault", func(t *testing.T) {
@@ -3636,7 +3693,7 @@ func TestComplexTypeDefaultValidation(t *testing.T) {
 		)
 		err := checkSchemaCompatibility(schema, 3)
 		require.Error(t, err)
-		require.ErrorContains(t, err, "struct type field 's' (id: 1) must have null or JSON object write-default")
+		require.ErrorContains(t, err, "struct type field 's' (id: 1) must have null or empty JSON object write-default")
 	})
 
 	t.Run("ValidStructNullDefault", func(t *testing.T) {
@@ -3651,13 +3708,13 @@ func TestComplexTypeDefaultValidation(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("ValidStructObjectDefault", func(t *testing.T) {
+	t.Run("ValidStructEmptyObjectDefault", func(t *testing.T) {
 		schema := iceberg.NewSchema(1,
 			iceberg.NestedField{ID: 1, Name: "s", Type: &iceberg.StructType{
 				FieldList: []iceberg.NestedField{
 					{ID: 2, Name: "x", Type: iceberg.Int32Type{}, Required: false},
 				},
-			}, Required: false, InitialDefault: map[string]any{"x": float64(1)}},
+			}, Required: false, InitialDefault: map[string]any{}},
 		)
 		err := checkSchemaCompatibility(schema, 3)
 		require.NoError(t, err)
