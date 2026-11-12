@@ -377,14 +377,21 @@ type referencedFileIndex struct {
 }
 
 func planOrphanFiles(ctx context.Context, tbl *table.Table, cfg *orphanCleanupConfig) (OrphanCleanupPlan, error) {
-	fs, err := tbl.FS(ctx)
+	// The caller may have loaded the table before a later snapshot was
+	// committed. Use fresh metadata and IO without mutating that caller's table:
+	// stale references could otherwise make live files look like orphans.
+	fresh, err := tbl.Refreshed(ctx)
+	if err != nil {
+		return OrphanCleanupPlan{}, fmt.Errorf("refresh table before orphan cleanup: %w", err)
+	}
+	fs, err := fresh.FS(ctx)
 	if err != nil {
 		return OrphanCleanupPlan{}, fmt.Errorf("failed to get filesystem: %w", err)
 	}
 
 	scanLocation := cfg.location
 	if scanLocation == "" {
-		scanLocation = tbl.Metadata().Location()
+		scanLocation = fresh.Metadata().Location()
 	}
 
 	// Run the S3 walk and referenced-file collection concurrently.
@@ -396,7 +403,7 @@ func planOrphanFiles(ctx context.Context, tbl *table.Table, cfg *orphanCleanupCo
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		var err error
-		referencedFiles, err = getReferencedFiles(gctx, tbl, fs, cfg.maxConcurrency, true)
+		referencedFiles, err = getReferencedFiles(gctx, fresh, fs, cfg.maxConcurrency, true)
 
 		return err
 	})
