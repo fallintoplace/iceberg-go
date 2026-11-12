@@ -818,13 +818,14 @@ func (*scanTranslator) VisitUnbound(pred UnboundPredicate) BooleanExpression {
 }
 
 // nullColumnResult folds a predicate over a column that is null for every row
-// of a file. IsNull and NotNaN match a null, as they do for a stored null in
-// the row filter, and NotNull and IsNaN don't. Every other predicate is NULL.
+// of a file. IsNull, NotNaN, and NotStartsWith match a null, as they do for a
+// stored null in the row filter. NotNull, IsNaN, and StartsWith do not.
+// Other predicates use nullable row-filter logic.
 func nullColumnResult(op Operation) BooleanExpression {
 	switch op {
-	case OpIsNull, OpNotNan:
+	case OpIsNull, OpNotNan, OpNotStartsWith:
 		return AlwaysTrue{}
-	case OpNotNull, OpIsNan:
+	case OpNotNull, OpIsNan, OpStartsWith:
 		return AlwaysFalse{}
 	default:
 		return nullColumn{}
