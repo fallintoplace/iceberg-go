@@ -478,12 +478,18 @@ func (t *toSubstraitExpr) VisitLess(term iceberg.BoundTerm, lit iceberg.Literal)
 }
 
 func (t *toSubstraitExpr) VisitStartsWith(term iceberg.BoundTerm, lit iceberg.Literal) expr.Builder {
-	return t.makeLitFunc(startsWithID, term, lit)
+	// Iceberg uses two-valued logic: a NULL value never starts with a prefix.
+	// Substrait's starts_with returns NULL for NULL inputs, so guard it before
+	// it can be negated or combined with another boolean expression.
+	return t.bldr.ScalarFunc(andID).Args(
+		t.makeRefFunc(isNotNullID, term).(expr.FuncArgBuilder),
+		t.makeLitFunc(startsWithID, term, lit).(expr.FuncArgBuilder),
+	)
 }
 
 func (t *toSubstraitExpr) VisitNotStartsWith(term iceberg.BoundTerm, lit iceberg.Literal) expr.Builder {
 	return t.bldr.ScalarFunc(notID).Args(
-		t.makeLitFunc(startsWithID, term, lit).(expr.FuncArgBuilder),
+		t.VisitStartsWith(term, lit).(expr.FuncArgBuilder),
 	)
 }
 
