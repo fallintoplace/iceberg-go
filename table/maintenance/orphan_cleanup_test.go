@@ -43,7 +43,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-
 // orphanRefreshCatalog simulates a second catalog client committing after a
 // table has been loaded by an orphan-cleanup caller.
 type orphanRefreshCatalog struct {
