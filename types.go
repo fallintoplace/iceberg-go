@@ -364,12 +364,15 @@ func (s *StructType) Equals(other Type) bool {
 func (s *StructType) Fields() []NestedField { return s.FieldList }
 
 func (s *StructType) MarshalJSON() ([]byte, error) {
-	type Alias StructType
+	fields := s.FieldList
+	if fields == nil {
+		fields = []NestedField{}
+	}
 
 	return json.Marshal(struct {
-		Type string `json:"type"`
-		*Alias
-	}{Type: s.Type(), Alias: (*Alias)(s)})
+		Type   string        `json:"type"`
+		Fields []NestedField `json:"fields"`
+	}{Type: s.Type(), Fields: fields})
 }
 
 func (s *StructType) UnmarshalJSON(b []byte) error {
