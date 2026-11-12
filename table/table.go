@@ -271,6 +271,19 @@ func (t Table) NewTransactionOnBranch(branch string) (*Transaction, error) {
 	}, nil
 }
 
+// Refreshed returns a current catalog-backed table without modifying the receiver.
+// Tables constructed without a catalog use their supplied metadata as-is.
+func (t Table) Refreshed(ctx context.Context) (*Table, error) {
+	if t.cat == nil {
+		return &t, nil
+	}
+	if err := t.Refresh(ctx); err != nil {
+		return nil, err
+	}
+
+	return &t, nil
+}
+
 func (t *Table) Refresh(ctx context.Context) error {
 	fresh, err := t.cat.LoadTable(ctx, slices.Clone(t.identifier))
 	if err != nil {
