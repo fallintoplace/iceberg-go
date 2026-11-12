@@ -482,8 +482,13 @@ func (t *toSubstraitExpr) VisitStartsWith(term iceberg.BoundTerm, lit iceberg.Li
 }
 
 func (t *toSubstraitExpr) VisitNotStartsWith(term iceberg.BoundTerm, lit iceberg.Literal) expr.Builder {
-	return t.bldr.ScalarFunc(notID).Args(
-		t.makeLitFunc(startsWithID, term, lit).(expr.FuncArgBuilder),
+	// Iceberg NOT STARTS WITH matches null values. Substrait NOT propagates
+	// null, so explicitly include null rows in the translated predicate.
+	return t.bldr.ScalarFunc(orID).Args(
+		t.makeRefFunc(isNullID, term).(expr.FuncArgBuilder),
+		t.bldr.ScalarFunc(notID).Args(
+			t.makeLitFunc(startsWithID, term, lit).(expr.FuncArgBuilder),
+		),
 	)
 }
 
