@@ -3189,8 +3189,9 @@ func (c *commonMetadata) checkRefsExist() error {
 }
 
 func (c *commonMetadata) validateChronologicalSnapshotLogs() error {
-	if !slices.IsSortedFunc(c.SnapshotLog, func(cur, prev SnapshotLogEntry) int {
-		return cmp.Compare(cur.TimestampMs-prev.TimestampMs, -oneMinuteInMs)
+	// Later entries may be up to one minute older due to writer clock skew.
+	if !slices.IsSortedFunc(c.SnapshotLog, func(prev, next SnapshotLogEntry) int {
+		return cmp.Compare(prev.TimestampMs-next.TimestampMs, oneMinuteInMs)
 	}) {
 		return fmt.Errorf("%w: expected sorted snapshot log entries", ErrInvalidMetadata)
 	}
@@ -3205,8 +3206,9 @@ func (c *commonMetadata) validateChronologicalSnapshotLogs() error {
 }
 
 func (c *commonMetadata) validateChronologicalMetadataLogs() error {
-	if !slices.IsSortedFunc(c.MetadataLog, func(cur, prev MetadataLogEntry) int {
-		return cmp.Compare(cur.TimestampMs-prev.TimestampMs, -oneMinuteInMs)
+	// Later entries may be up to one minute older due to writer clock skew.
+	if !slices.IsSortedFunc(c.MetadataLog, func(prev, next MetadataLogEntry) int {
+		return cmp.Compare(prev.TimestampMs-next.TimestampMs, oneMinuteInMs)
 	}) {
 		return fmt.Errorf("%w: expected sorted metadata log entries", ErrInvalidMetadata)
 	}
