@@ -163,8 +163,8 @@ func TestExprs(t *testing.T) {
 		{iceberg.GreaterThan(ref, "hello"), tableSchemaSimple, "gt(.field(0) => string?, string(hello)) => boolean?"},
 		{iceberg.LessThanEqual(ref, "hello"), tableSchemaSimple, "lte(.field(0) => string?, string(hello)) => boolean?"},
 		{iceberg.LessThan(ref, "hello"), tableSchemaSimple, "lt(.field(0) => string?, string(hello)) => boolean?"},
-		{iceberg.StartsWith(ref, "he"), tableSchemaSimple, "starts_with(.field(0) => string?, string(he)) => boolean?"},
-		{iceberg.NotStartsWith(ref, "he"), tableSchemaSimple, "not(starts_with(.field(0) => string?, string(he)) => boolean?) => boolean?"},
+		{iceberg.StartsWith(ref, "he"), tableSchemaSimple, "and(is_not_null(.field(0) => string?) => boolean, starts_with(.field(0) => string?, string(he)) => boolean?) => boolean?"},
+		{iceberg.NotStartsWith(ref, "he"), tableSchemaSimple, "not(and(is_not_null(.field(0) => string?) => boolean, starts_with(.field(0) => string?, string(he)) => boolean?) => boolean?) => boolean?"},
 		{
 			iceberg.NotIn(ref, "hello", "world"), tableSchemaSimple,
 			"not(or(is_in(.field(0) => string?, list<string>([string(hello) string(world)])) => boolean?, and(is_null(.field(0) => string?) => boolean, null(boolean?)) => boolean?) => boolean?) => boolean?",
