@@ -18,7 +18,9 @@
 package table
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 
 	"github.com/apache/iceberg-go/puffin"
 )
@@ -75,4 +77,63 @@ type PartitionStatisticsFile struct {
 	SnapshotID      int64  `json:"snapshot-id"`
 	StatisticsPath  string `json:"statistics-path"`
 	FileSizeInBytes int64  `json:"file-size-in-bytes"`
+}
+
+// unmarshalRequiredStatisticsJSON checks required JSON fields while keeping the
+// standard decoder's type validation and error messages.
+func unmarshalRequiredStatisticsJSON(data []byte, dst any, required ...string) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+
+	if err := json.Unmarshal(data, dst); err != nil {
+		return err
+	}
+
+	for _, name := range required {
+		value, ok := fields[name]
+		if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return fmt.Errorf("missing or null required statistics field %q", name)
+		}
+	}
+
+	return nil
+}
+
+func (s *StatisticsFile) UnmarshalJSON(data []byte) error {
+	type plain StatisticsFile
+	var next plain
+	if err := unmarshalRequiredStatisticsJSON(data, &next,
+		"snapshot-id", "statistics-path", "file-size-in-bytes",
+		"file-footer-size-in-bytes", "blob-metadata"); err != nil {
+		return err
+	}
+
+	*s = StatisticsFile(next)
+	return nil
+}
+
+func (b *BlobMetadata) UnmarshalJSON(data []byte) error {
+	type plain BlobMetadata
+	var next plain
+	if err := unmarshalRequiredStatisticsJSON(data, &next,
+		"type", "snapshot-id", "sequence-number", "fields"); err != nil {
+		return err
+	}
+
+	*b = BlobMetadata(next)
+	return nil
+}
+
+func (s *PartitionStatisticsFile) UnmarshalJSON(data []byte) error {
+	type plain PartitionStatisticsFile
+	var next plain
+	if err := unmarshalRequiredStatisticsJSON(data, &next,
+		"snapshot-id", "statistics-path", "file-size-in-bytes"); err != nil {
+		return err
+	}
+
+	*s = PartitionStatisticsFile(next)
+	return nil
 }
