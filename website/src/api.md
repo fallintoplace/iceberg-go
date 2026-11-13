@@ -537,22 +537,40 @@ Pass `table.WithPostCommit(true)` to delete the unreferenced data and metadata f
 
 ## Views
 
-Views are created and loaded through catalogs that support them (REST, Hive, SQL):
+Use a catalog's view methods to create and load a registered view. These methods
+are available on supported concrete catalog types (REST, Hive, SQL), not on the
+shared `catalog.Catalog` interface. This example assumes `cat` is a
+`*rest.Catalog` from the [catalog setup](#constructing-a-catalog), and `schema`
+describes the columns returned by the SQL query.
 
 ```go
-import "github.com/apache/iceberg-go/view"
-
-// Create
-v, err := view.CreateView(
-    ctx,
-    "my-catalog",
-    table.Identifier{"analytics", "monthly_orders"},
-    schema,
-    "SELECT month, sum(amount) FROM orders GROUP BY month",
-    table.Identifier{"sales"},                      // default namespace for unqualified names
-    "s3://my-bucket/views/monthly_orders",
-    iceberg.Properties{},
+import (
+    "github.com/apache/iceberg-go/catalog"
+    "github.com/apache/iceberg-go/table"
+    "github.com/apache/iceberg-go/view"
 )
+
+ident := catalog.ToIdentifier("analytics", "monthly_orders")
+version, err := view.NewVersion(
+    1, schema.ID,
+    []view.Representation{
+        view.NewRepresentation(
+            "SELECT month, sum(amount) FROM orders GROUP BY month", "spark",
+        ),
+    },
+    table.Identifier{"sales"}, // default namespace for unqualified names
+)
+if err != nil { /* handle error */ }
+
+// Create the view and register it in the REST catalog.
+v, err := cat.CreateView(ctx, ident, version, schema,
+    catalog.WithViewLocation("s3://my-bucket/views/monthly_orders"),
+)
+if err != nil { /* handle error */ }
+
+// Load the registered view again by its identifier.
+v, err = cat.LoadView(ctx, ident)
+if err != nil { /* handle error */ }
 
 // Inspect
 v.CurrentVersion()      // *view.Version
@@ -562,7 +580,12 @@ v.Schemas()             // map[int]*iceberg.Schema
 v.Properties()          // iceberg.Properties
 ```
 
-`view.New(ident, meta, metadataLocation)` constructs a view from already-loaded metadata; `view.NewFromLocation(ctx, ident, metadataLocation, fsysFactory)` loads metadata from disk or object storage.
+The lower-level `view.CreateView` function writes a view metadata file but
+does not register the view with any catalog. Use it only when managing the
+metadata location yourself. `view.New(ident, meta, metadataLocation)`
+constructs a view from already-loaded metadata;
+`view.NewFromLocation(ctx, ident, metadataLocation, fsysFactory)` loads
+metadata from disk or object storage.
 
 ## Iceberg ↔ Arrow types
 
