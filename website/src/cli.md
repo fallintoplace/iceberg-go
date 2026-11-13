@@ -19,7 +19,21 @@
 
 # CLI
 
-Run `go build ./cmd/iceberg` from the root of this repository to build the CLI executable, alternately you can run `go install github.com/apache/iceberg-go/cmd/iceberg` to install it to the `bin` directory of your `GOPATH`.
+Build the CLI from the repository root:
+
+```sh
+go build ./cmd/iceberg
+```
+
+Or install the latest released CLI without a repository checkout:
+
+```sh
+go install github.com/apache/iceberg-go/cmd/iceberg@latest
+```
+
+The executable is placed in `GOBIN`, or in `$(go env GOPATH)/bin` when
+`GOBIN` is unset. To add the Go library to a module instead, see
+[Install](./install.md).
 
 The `iceberg` CLI usage is very similar to [pyiceberg CLI](https://py.iceberg.apache.org/cli/). \
 You can pass the catalog URI with the `--uri` argument.
