@@ -103,7 +103,7 @@ S3, GCS, and Azure require a blank import: `_ "github.com/apache/iceberg-go/io/g
 | Drop Namespace              |  X   |  X   |   X    |  X   |   X    |
 | Update Namespace Properties |  X   |  X   |   X    |  X   |        |
 | Create View                 |  X   |  X   |        |  X   |        |
-| Load View                   |      |  X   |        |  X   |        |
+| Load View                   |  X   |  X   |        |  X   |        |
 | List View                   |  X   |  X   |        |  X   |        |
 | Drop View                   |  X   |  X   |        |  X   |        |
 | Check View Exists           |  X   |  X   |        |  X   |        |
