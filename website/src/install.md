@@ -19,7 +19,8 @@
 
 # Install
 
-In this quickstart, we’ll glean insights from code segments and learn how to:
+Add Apache Iceberg Go to a Go module. For an example that creates, writes,
+and reads a table, see [Getting Started](./getting-started.md).
 
 ## Requirements
 
@@ -29,17 +30,35 @@ Go 1.25 or later is required to build.
 
 ## Installation
 
-To install `iceberg-go` package, you need to install Go and set your Go workspace first.
-If you don't have a go.mod file, create it with `go mod init gin`.
-
-1. Download and install it:
+If you are starting a new project, create a Go module first:
 
 ```sh
-go get -u github.com/apache/iceberg-go
+mkdir iceberg-go-example
+cd iceberg-go-example
+go mod init example.com/iceberg-go-example
 ```
 
-2. Import it in your code:
+If your project already has a `go.mod` file, use its directory instead.
+
+Add the library as a dependency:
+
+```sh
+go get github.com/apache/iceberg-go@latest
+```
+
+Import it in your Go code:
 
 ```go
 import "github.com/apache/iceberg-go"
 ```
+
+## Command-line tool
+
+Adding the library does not install the `iceberg` CLI. Install the CLI
+separately with a version suffix:
+
+```sh
+go install github.com/apache/iceberg-go/cmd/iceberg@latest
+```
+
+See the [CLI guide](./cli.md) for commands and catalog configuration.
