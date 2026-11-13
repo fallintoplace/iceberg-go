@@ -141,7 +141,7 @@ Tests requiring Spark 4 (currently the variant and unknown-type tests) automatic
 | Drop Namespace              |  X   |  X   |   X    |  X   |   X    |
 | Update Namespace Properties |  X   |  X   |   X    |  X   |        |
 | Create View                 |  X   |  X   |        |  X   |        |
-| Load View                   |      |  X   |        |  X   |        |
+| Load View                   |  X   |  X   |        |  X   |        |
 | List View                   |  X   |  X   |        |  X   |        |
 | Drop View                   |  X   |  X   |        |  X   |        |
 | Check View Exists           |  X   |  X   |        |  X   |        |
